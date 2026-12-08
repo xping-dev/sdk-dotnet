@@ -1,47 +1,36 @@
-# Xping – MVP One Pager
+# Xping – One Pager
 
 ## Vision
 
-Xping brings observability to testing. We help developers and teams understand not just whether tests pass, but whether they can be trusted. Our mission is to eliminate wasted time on flaky tests and provide actionable insights that improve test reliability and confidence.
+Xping tells you when a pull request weakens a test, so a green build still means the code was tested. It runs fully in your own CI. No Xping service or external cloud is needed, and no data leaves your environment.
 
 ## Problem
 
-- Developers waste hours debugging flaky tests that fail intermittently.
-- Existing test frameworks (NUnit, xUnit, MSTest) provide pass/fail only, with no reliability scoring.
-- Test reporting tools are fragmented, heavy, or lack actionable insights.
-- Teams lack visibility across environments (local vs. CI/CD) to understand why tests fail.
+- A test can be made to pass by weakening it: removing an assertion, loosening a timeout, skipping it, or mocking the class it tests. Review often misses this.
+- Test frameworks (NUnit, xUnit, MSTest) report pass or fail, not whether a test still checks what it used to.
+- Tools that track test history usually need a hosted service and send test data out of the build.
 
-## Solution (MVP Scope)
+## Solution
 
-Xping SDK + Platform
+The `xping` CLI plus the .NET SDK.
 
-- SDK: Plug‑and‑play for .NET (NUnit, xUnit, MSTest).
-  - Tracks test execution (name, outcome, duration, environment).
-  - Works in CI/CD and standalone console apps (e.g., warmup tests after deployment).
-  -Uploads execution data to Xping platform.
-- Platform (MVP):
-  - Displays test history and outcomes.
-  - Highlights flaky tests with a confidence score.
-  - Provides visibility into test reliability trends.
+- CLI: open source (MIT), runs as a step in your CI.
+  - Detects weakened tests in a pull request's diff.
+  - Backs each finding with the test's execution history, stored in your own repository.
+  - Reads results from TRX, JUnit and SDK session files.
+  - Deterministic: the same input gives the same result.
+- SDK: plug-and-play for .NET (NUnit, xUnit v2 and v3, MSTest 4).
+  - Records each test's identity, outcome, duration, retries and failure.
+  - Writes a session file locally (`.xping/` at the repository root) for the CLI to read. It makes no network calls.
 
 ## Differentiator
 
-- Confidence Scoring: Quantifies test reliability (not just pass/fail).
-- Flaky Test Detection: Surfaces unreliable tests automatically.
-- Developer‑first Experience: Zero‑config setup, instant insights in CI/CD.
+- Weakened-test detection, not just pass/fail or flakiness.
+- Runs entirely in the customer's CI: no hosted service, no account, no data leaving the environment.
+- Evidence from real execution history, kept next to the code.
 
 ## Target Users
 
-- Individual developers frustrated by flaky tests.
-- Small to mid‑sized teams using .NET test frameworks.
-- QA/DevOps engineers seeking visibility into test reliability.
-
-## MVP Requirements
-
-- SDK integration with NUnit, xUnit, MSTest.
-- Minimal metadata collection (test name, outcome, duration, environment).
-- API for uploading results.
-- Simple web UI (or CLI) showing:
-  - Test list with pass/fail history.
-  - Confidence score per test.
-  - Flaky test flag.
+- Teams that review pull requests and want to trust a green build.
+- .NET teams using NUnit, xUnit or MSTest.
+- DevOps and platform engineers who can't send test data to a third party.

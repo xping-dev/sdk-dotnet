@@ -10,7 +10,7 @@ namespace Xping.Sdk.Core.Tests.Services.Diagnostics;
 public sealed class SentencesTests
 {
     [Theory]
-    [InlineData("ApiKey is required in Cloud mode.", "ApiKey is required in Cloud mode.")]
+    [InlineData("LogLevel has an undefined value (42).", "LogLevel has an undefined value (42).")]
     [InlineData("host failed to build", "host failed to build.")]
     [InlineData("  padded  ", "padded.")]
     [InlineData("Really?", "Really?")]
@@ -27,6 +27,6 @@ public sealed class SentencesTests
     [Fact]
     public void Join_EndsEachMessageOnceAndSkipsBlankOnes() =>
         Assert.Equal(
-            "ApiKey is required in Cloud mode. BatchSize cannot exceed 1000.",
-            Sentences.Join(["ApiKey is required in Cloud mode.", " ", "BatchSize cannot exceed 1000"]));
+            "LogLevel has an undefined value (42). LocalStorePath is not a valid path.",
+            Sentences.Join(["LogLevel has an undefined value (42).", " ", "LocalStorePath is not a valid path"]));
 }
