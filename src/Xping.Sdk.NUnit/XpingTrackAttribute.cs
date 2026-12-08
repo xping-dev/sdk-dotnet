@@ -202,6 +202,29 @@ public sealed class XpingTrackAttribute : Attribute, ITestAction
     }
 
     // Internal so the adapter's tests can build an execution from a test NUnit built, without a run.
+    /// <summary>
+    /// The class the test ran on, as NUnit names it in its reports: the nearest fixture above the test.
+    /// </summary>
+    /// <remarks>
+    /// Not <see cref="ITest.ClassName"/>, which is the class that declares the method: an inherited
+    /// test would lose the class it ran on. Not the fixture's <c>TypeInfo.FullName</c> either, which
+    /// spells a generic fixture's type arguments assembly-qualified; NUnit's fixture name is
+    /// <c>GenericFixture&lt;Int32&gt;</c>, as its reports give it (Spec 002 §4.2).
+    /// </remarks>
+    /// <param name="test">The test that ran.</param>
+    /// <returns>The run class.</returns>
+    internal static string RunClassOf(ITest test)
+    {
+        for (ITest? node = test.Parent; node is not null; node = node.Parent)
+        {
+            // A parameterized method's suite sits between a test case and its fixture, without a type.
+            if (node.TypeInfo is not null)
+                return node.FullName;
+        }
+
+        return test.ClassName ?? test.TypeInfo?.FullName ?? string.Empty;
+    }
+
     internal static TestExecution CreateTestExecution(
         XpingAttributeServices services,
         ITest test,
@@ -225,7 +248,7 @@ public sealed class XpingTrackAttribute : Attribute, ITestAction
         return TestExecutions.Build(new ObservedTest
         {
             Binary = binary,
-            RunClass = test.ClassName ?? test.TypeInfo?.FullName ?? string.Empty,
+            RunClass = RunClassOf(test),
             MethodName = test.MethodName ?? test.Name,
             Method = test.Method?.MethodInfo,
             Arguments = test.Arguments is { Length: > 0 } arguments ? arguments : null,
