@@ -16,11 +16,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
-    # The suite records itself to Xping Cloud, as in ci.yml. SampleRunner strips these from the
+    # The suite records itself to the local store, as in ci.yml. SampleRunner strips this from the
     # sample runs it starts.
     env:
       XPING_ENABLED: true
-      XPING_APIKEY: ${{ secrets.XPING_API_KEY }}
 
     steps:
       - uses: actions/checkout@v4

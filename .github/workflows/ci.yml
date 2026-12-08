@@ -16,7 +16,6 @@ jobs:
 
     env:
       XPING_ENABLED: true
-      XPING_APIKEY: ${{ secrets.XPING_API_KEY }}
 
     steps:
       - uses: actions/checkout@v3

@@ -30,9 +30,8 @@ which would split the run into fragments.
 **Project names.** There is no configuration. Each test assembly reports into a Xping Cloud
 project named after it (`Xping.Sdk.Core.Tests`, `Xping.Sdk.NUnit.Tests`, …), which is the SDK default.
 
-**CI.** `ci.yml` sets `XPING_ENABLED=true` and `XPING_APIKEY` from the `XPING_API_KEY` repository
-secret, which puts the SDK in Cloud mode. Pull requests from forks don't get secrets, so their runs
-stay local.
+**CI.** `ci.yml` sets `XPING_ENABLED=true` and no API key, so CI runs record to the local store
+only. Xping Cloud is closing, and CI must not wait on it.
 
 **Locally.** Without an API key, results go to the local store only. With `XPING_APIKEY` set in
 your shell, they are uploaded too. To keep a run local anyway, set `XPING_MODE=LocalOnly`; to turn
