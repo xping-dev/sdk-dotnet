@@ -64,7 +64,7 @@ Explicit tests the run leaves out are not recorded.
 
 Without an API key, the SDK runs in local-only mode: it writes every run to `.xping/` in your
 repository and makes no network calls. Read the history with the `xping` CLI
-(`dotnet tool install -g Xping.Cli --prerelease`, then `xping report`).
+([xping-dev/xping](https://github.com/xping-dev/xping)).
 
 To upload to Xping Cloud, create a key under **Settings → API keys**, with only the Upload scope,
 and set it as an environment variable:

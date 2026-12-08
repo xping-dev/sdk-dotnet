@@ -44,11 +44,7 @@ dotnet add package Xping.Sdk.XUnit.V3 --prerelease   # xUnit v3: the project ref
 dotnet add package Xping.Sdk.MSTest --prerelease
 ```
 
-To read the history, install the CLI:
-
-```bash
-dotnet tool install -g Xping.Cli --prerelease
-```
+To read the history, use the `xping` CLI from [xping-dev/xping](https://github.com/xping-dev/xping).
 
 ## Quick start
 
@@ -115,13 +111,10 @@ public class CalculatorTests : XpingTestBase
 }
 ```
 
-### Read the report
+### Read the history
 
-Run your tests at least 5 times, then:
-
-```bash
-xping report
-```
+Run your tests several times, then read the history with the `xping` CLI from
+[xping-dev/xping](https://github.com/xping-dev/xping).
 
 ## Configuration
 

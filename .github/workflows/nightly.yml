@@ -1,12 +1,7 @@
 name: Nightly
 
-# Suites too slow for every PR:
-# - The CLI's Monte Carlo calibration tests (Category=Calibration): false-positive rates and power of
-#   the duration and Brunner-Munzel scoring, over thousands of simulated suites. They take minutes and
-#   only fail when the statistics change (#325). A PR that changes src/Xping.Cli/Report/Scoring or
-#   src/Xping.Cli/Report/Providers runs them by hand.
-# - The integration tests, which build and run every sample under vstest and MTP. ci.yml also runs
-#   them on each push to main; nightly catches drift in the floating 10.0.x SDK and runner image.
+# The integration tests, which build and run every sample under vstest and MTP. ci.yml also runs
+# them on each push to main; nightly catches drift in the floating 10.0.x SDK and runner image.
 on:
   schedule:
     - cron: '0 2 * * *'
@@ -17,33 +12,14 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  calibration:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Setup .NET
-        uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: '10.0.x'
-
-      - name: Build
-        run: dotnet build tests/Xping.Cli.Tests --configuration Release
-
-      - name: Run calibration tests
-        run: dotnet test tests/Xping.Cli.Tests --no-build --configuration Release --filter "Category=Calibration" --logger "console;verbosity=normal"
-
   integration:
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
-    # The suite records itself to Xping Cloud, as in ci.yml. SampleRunner strips these from the
+    # The suite records itself to the local store, as in ci.yml. SampleRunner strips this from the
     # sample runs it starts.
     env:
       XPING_ENABLED: true
-      XPING_APIKEY: ${{ secrets.XPING_API_KEY }}
 
     steps:
       - uses: actions/checkout@v4

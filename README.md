@@ -3,7 +3,6 @@
 <div align="center">
   <p align="center">
     <a href="https://www.nuget.org/packages/Xping.Sdk.Core/"><img src="https://img.shields.io/nuget/v/Xping.Sdk.Core?label=Xping.Sdk.Core" alt="NuGet"></a>
-    <a href="https://www.nuget.org/packages/Xping.Cli/"><img src="https://img.shields.io/nuget/v/Xping.Cli?label=Xping.Cli" alt="NuGet"></a>
     <a href="https://github.com/xping-dev/sdk-dotnet/actions/workflows/ci.yml"><img src="https://github.com/xping-dev/sdk-dotnet/actions/workflows/ci.yml/badge.svg" alt="Build Status"></a>
     <a href="https://codecov.io/gh/xping-dev/sdk-dotnet"><img src="https://codecov.io/gh/xping-dev/sdk-dotnet/graph/badge.svg?token=VUOVI3YUTO" alt="codecov"></a>
     <a href="https://opensource.org/licenses/MIT"><img src="https://img.shields.io/badge/License-MIT-yellow.svg" alt="License: MIT"></a>
@@ -50,9 +49,8 @@ When you, or a coding agent, fix a test from one red run, the usual fixes hide t
 | Mock the dependency that failed | The test always passes, because it no longer runs the code that broke. |
 
 Each of these fixes makes sense when you have only one run. Xping keeps the history of every run.
-The SDK records each test execution with its outcome, duration and environment. The CLI reads
-that history and reports which tests behaved consistently and which did not: as text for you, and
-as JSON for your agent. Your test code does not change.
+The SDK records each test execution with its outcome, duration and environment. The `xping` CLI
+([xping-dev/xping](https://github.com/xping-dev/xping)) reads that history. Your test code does not change.
 
 ---
 
@@ -60,7 +58,7 @@ as JSON for your agent. Your test code does not change.
 
 |                | **Local** | **Xping Cloud** |
 | -------------- | --------- | --------------- |
-| **Setup**      | SDK package and CLI tool | Also an API key with the Upload scope |
+| **Setup**      | SDK package | Also an API key with the Upload scope |
 | **Account**    | Not needed | Needed ([by invitation](#connect-to-xping-cloud)) |
 | **Your data**  | Stays in `.xping/` in your repository | Uploaded to Xping Cloud |
 | **History**    | Your machine, your runs | Every machine and branch, CI included |
@@ -73,22 +71,19 @@ your test code.
 
 ## Quick start
 
-### 1. Install the SDK and the CLI
+### 1. Install the SDK
 
 ```bash
 dotnet add package Xping.Sdk.XUnit --prerelease    # xUnit v2. Or Xping.Sdk.XUnit.V3, Xping.Sdk.NUnit, Xping.Sdk.MSTest
-
-dotnet tool install -g Xping.Cli --prerelease      # adds the xping command to your PATH
 ```
 
 All Xping packages are prereleases, so each install command needs `--prerelease`. For xUnit, pick
 the adapter that matches your xUnit package: `xunit` (v2) takes `Xping.Sdk.XUnit`, and `xunit.v3`
 takes `Xping.Sdk.XUnit.V3`.
 
-The SDK records each run, and the CLI reads what it recorded. You need both.
+The SDK records each run. The `xping` CLI that reads them lives in [xping-dev/xping](https://github.com/xping-dev/xping).
 
-> The CLI needs the .NET 10 SDK or runtime. Your test projects can target .NET Framework 4.6.2 or
-> later, or .NET 8 or later. The MSTest adapter needs MSTest 3.8 or later.
+> Your test projects can target .NET Framework 4.6.2 or later, or .NET 8 or later. The MSTest adapter needs MSTest 3.8 or later.
 
 ### 2. Turn on tracking
 
@@ -151,53 +146,12 @@ public class MyTests : XpingTestBase { }
 dotnet test
 ```
 
-Each run adds to the history. One run says nothing about reliability, so `xping report` shows no
-findings until it has at least **5 runs**, and each test needs at least 5 runs of its own. Run your
-tests as you normally do. The runs on your own machine count too.
+Each run adds to the history. One run says nothing about reliability. Run your tests as you
+normally do. The runs on your own machine count too.
 
-### 4. Read the report
+### 4. Read the history
 
-```bash
-xping report
-```
-
-<!-- xping:sample docs-mstest -->
-````
-Xping · SampleApp.MSTest · 9 runs · 2026-08-20 07:52 → 09:02 · main@bdbafba
-17 tests · 14 healthy · 3 flagged
-
-```
-NEEDS ATTENTION (4 high)                               most severe first
-────────────────────────────────────────────────────────────────────────
-
-1.  HIGH  flaky
-    SampleTests.FlakyTest_PassesOnRetry
-    failed 9 of 18 executions (50%) in 9 of 9 runs, 1 failure mode
-    evidence adequate | -env-cluster | f_2b84a621 | ...SampleTests.cs:96
-
-2.  HIGH  masked by retry                                same test as #1
-    SampleTests.FlakyTest_PassesOnRetry
-    passed on retry 9 times in 9 of 9 runs, up to attempt 2
-    evidence adequate | -env | f_e98db1e6 | .../SampleTests.cs:96
-
-3.  HIGH  always failing
-    SampleTests.ThrowingTestIsTracked
-    failed 9 of 9 executions (100%), one failure mode:
-    System.InvalidOperationException
-    evidence sparse | -env-cluster | f_c1774d82 | .../SampleTests.cs:65
-
-4.  HIGH  flaky
-    SampleTests.FlakyTest_RaceCondition_FailsIntermittently
-    failed 4 of 9 executions (44.4%) in 4 of 9 runs, 1 failure mode
-    evidence sparse | -env-cluster | f_d24c5aa9 | .../SampleTests.cs:118
-```
-
-rates: the marker on each finding says which runs its percentage was
-counted out of; compare two only where the markers match.
-https://docs.xping.io/cli/reading-the-report.html#the-population-marker
-
-Detail of row 1: xping report --id f_2b84a621 --assembly SampleApp.MSTest
-````
+The `xping` CLI reads the history. See [xping-dev/xping](https://github.com/xping-dev/xping).
 
 No API key, no account and no network calls. The history stays in `.xping/` on your machine.
 
@@ -211,55 +165,9 @@ No API key, no account and no network calls. The history stays in `.xping/` on y
 
 ---
 
-## CLI commands
-
-```bash
-xping report                    # findings from recent runs
-xping report --format json      # versioned JSON, for a script or an agent
-xping report --summary          # one line per assembly, for a chat message or a CI step title
-xping report --fail-on high     # exit with code 1 when any assembly has a high finding
-xping report --runs 50          # a larger window (or --since <sha|yyyy-MM-dd>)
-xping report --assembly Shop.Tests --kind flaky   # one assembly, one or more finding kinds
-xping report --id f_445c562e    # one finding in detail, by the id on its row
-xping report --test Login       # the history of one test, run by run
-xping where                     # where the local runs are stored
-xping clear                     # delete recorded runs
-xping login                     # sign in to Xping Cloud from your browser
-xping logout                    # sign out and remove the stored sign-in
-xping auth status               # which Xping Cloud credential the CLI uses
-```
-
-With several test projects, `xping report` prints one row per assembly, most severe first.
-`--assembly <name>` opens the full report of one assembly. When the store holds several
-assemblies, `--top`, `--all` and `--kind` need it.
-
-`xping report --help` lists the other options, such as `--directory`, `--ascii` and `--no-color`.
-
----
-
-## Use with a coding agent
-
-`xping report --format json` returns versioned JSON: the findings, their evidence levels, the run
-counts and the failure modes. An agent can use it like this:
-
-1. **The agent finds a failing test.** Before it changes the assertion, it asks Xping for the
-   history of that test.
-2. **Xping returns the evidence.** For example: failed in 34 of 34 runs, one failure mode,
-   evidence robust. Or: failed in 4 of 40 runs, three failure modes.
-3. **The agent decides.** A test that fails the same way in every run probably found a real bug,
-   so the agent fixes the code and keeps the test. One local failure after a long series of passes
-   may be noise, so the agent runs the test again before it changes anything.
-
-The report gives evidence, not a verdict. The agent still makes the decision.
-
-To use it, pass the `--format json` output to your agent. A dedicated skill and an MCP server are
-[on the roadmap](#roadmap).
-
----
-
 ## Local and Xping Cloud
 
-The local CLI reports **what it observed**. It does not give a test a score, and it does not name
+Locally, Xping reports **what it observed**. It does not give a test a score, and it does not name
 a cause. A few runs on one machine are not enough evidence for that. Xping Cloud scores tests,
 because it has the history of many machines, branches and CI jobs.
 
@@ -310,14 +218,7 @@ To set up CI, see [Set up CI](https://docs.xping.io/sdk/getting-started/ci-cd-se
 
 ### Two credentials
 
-The SDK uses the API key to upload. The CLI uses your own sign-in to read:
-
-```bash
-xping login          # once per machine; the CLI keeps the sign-in in your OS credential store
-xping report         # the same report, with the Xping Cloud confidence score on each row
-```
-
-A key with only the Upload scope can write test runs and cannot read your data. So a key in your CI
+The SDK uses the API key to upload. A key with only the Upload scope can write test runs and cannot read your data. So a key in your CI
 secrets, or on a contractor's laptop, adds runs to the history without giving read access.
 
 ---
@@ -330,16 +231,12 @@ Each adapter connects to the execution pipeline of its framework and passes the 
 `Xping.Sdk.Core`. Core records the results, detects the environment, writes the local store and
 uploads to Xping Cloud.
 
-- **Only the CLI reads the local store.** Use `xping report` to read it, not the files in
-  `.xping/`.
+- **Only the CLI reads the local store.** Use the `xping` CLI ([xping-dev/xping](https://github.com/xping-dev/xping)) to read it, not the
+  files in `.xping/`.
 - **Not everyone uses a terminal.** People who do not run the tests, such as QA, team leads and
   product managers, can open [app.xping.io](https://app.xping.io) and see the same history. This
-  repository holds the SDK and the CLI. The documentation for both is at
+  repository holds the SDK. Its documentation is at
   [docs.xping.io](https://docs.xping.io).
-
-> **Xping Cloud data in the CLI.** After `xping login`, `xping report` asks Xping Cloud about the
-> tests it lists and labels the answers, so you cannot mistake them for local numbers. When Xping
-> Cloud cannot be reached, you get the local report and one line that says why.
 
 ---
 
@@ -387,8 +284,8 @@ each one. The CI email and the local git author are off by default.
 ### Local
 
 The history stays in `.xping/` in your repository. Without an API key, the SDK makes no network
-calls. The folder contains its own `.gitignore`, so git ignores it. To delete the history, run
-`xping clear`.
+calls. The folder contains its own `.gitignore`, so git ignores it. To delete the history, delete
+the `.xping/` folder.
 
 ### Xping Cloud
 
@@ -422,9 +319,8 @@ The local report shows the behaviour. Xping Cloud also gives a cause category.
 | ---- | -------- |
 | `src/Xping.Sdk.Core` | Collection, environment detection, configuration, local store, upload |
 | `src/Xping.Sdk.XUnit` · `.XUnit.V3` · `.NUnit` · `.MSTest` | Framework adapters (xUnit v2, xUnit v3, NUnit, MSTest) |
-| `src/Xping.Cli` | `xping`: local analysis and reports |
 | `samples/` | A runnable example for each framework |
-| `docs/internals/` | Design notes and the 1.0.0-rc CLI specs. The site source for [docs.xping.io](https://docs.xping.io) is in [xping-dev/docs](https://github.com/xping-dev/docs) |
+| `docs/internals/` | Design notes. The site source for [docs.xping.io](https://docs.xping.io) is in [xping-dev/docs](https://github.com/xping-dev/docs) |
 
 ---
 
@@ -463,9 +359,7 @@ Planned work is tracked in [Milestones](https://github.com/xping-dev/sdk-dotnet/
 
 It includes:
 
-- Agent integration: a Claude skill and an MCP server over `xping report`
 - Quarantine: mark known flaky tests so that CI does not fail on them
-- `xping watch`: show new runs as they finish, next to `dotnet watch test`
 
 ---
 
