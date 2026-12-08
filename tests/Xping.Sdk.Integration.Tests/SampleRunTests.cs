@@ -95,19 +95,18 @@ public sealed class SampleRunTests : IDisposable
         session.Executions.Select(SampleRunner.MethodName).Should().Equal(["Add_TwoNumbers_ReturnsSum"], "Output:\n{0}", output);
     }
 
-    // The three-row theory of each sample: every row is its own case. NUnit, MSTest and xUnit v2 hand
-    // over the real arguments (Spec 002 §5.2). xUnit v3 runs InlineData rows as one delay-enumerated
-    // case on both runners, and its sink never sees the row's arguments, so the case comes from the
-    // display name and says so (Spec 061 §4).
+    // The three-row theory of each sample: every row is its own case, from its real arguments (Spec 002
+    // §5.2), on both runners. xUnit v3 runs InlineData rows as one delay-enumerated case; the sink still
+    // reads each row's arguments from its TestContext.
     [Theory]
-    [InlineData("SampleApp.NUnit", TestRunner.VsTest, "ParameterizedTestIsTracked", CaseIdSource.Producer)]
-    [InlineData("SampleApp.NUnit", TestRunner.MtpExecutable, "ParameterizedTestIsTracked", CaseIdSource.Producer)]
-    [InlineData("SampleApp.MSTest", TestRunner.VsTest, "Add_MultipleInputs_ReturnsExpectedSum", CaseIdSource.Producer)]
-    [InlineData("SampleApp.MSTest", TestRunner.MtpExecutable, "Add_MultipleInputs_ReturnsExpectedSum", CaseIdSource.Producer)]
-    [InlineData("SampleApp.XUnit", TestRunner.VsTest, "ParameterizedTestIsTracked", CaseIdSource.Producer)]
-    [InlineData("SampleApp.XUnitV3", TestRunner.VsTest, "ParameterizedTestIsTracked", CaseIdSource.DisplayName)]
-    [InlineData("SampleApp.XUnitV3", TestRunner.MtpExecutable, "ParameterizedTestIsTracked", CaseIdSource.DisplayName)]
-    public async Task EachRowOfAParameterizedTestIsItsOwnCase(string sample, TestRunner runner, string theory, CaseIdSource source)
+    [InlineData("SampleApp.NUnit", TestRunner.VsTest, "ParameterizedTestIsTracked")]
+    [InlineData("SampleApp.NUnit", TestRunner.MtpExecutable, "ParameterizedTestIsTracked")]
+    [InlineData("SampleApp.MSTest", TestRunner.VsTest, "Add_MultipleInputs_ReturnsExpectedSum")]
+    [InlineData("SampleApp.MSTest", TestRunner.MtpExecutable, "Add_MultipleInputs_ReturnsExpectedSum")]
+    [InlineData("SampleApp.XUnit", TestRunner.VsTest, "ParameterizedTestIsTracked")]
+    [InlineData("SampleApp.XUnitV3", TestRunner.VsTest, "ParameterizedTestIsTracked")]
+    [InlineData("SampleApp.XUnitV3", TestRunner.MtpExecutable, "ParameterizedTestIsTracked")]
+    public async Task EachRowOfAParameterizedTestIsItsOwnCase(string sample, TestRunner runner, string theory)
     {
         (int exitCode, string output) = await _runner
             .RunAsync(sample, runner, $"FullyQualifiedName~.{theory}", SampleRunner.Defaults)
@@ -118,7 +117,7 @@ public sealed class SampleRunTests : IDisposable
         IReadOnlyList<TestExecution> cases = _runner.ReadStoredSession().Executions;
 
         cases.Should().HaveCount(3, "Output:\n{0}", output);
-        cases.Should().OnlyContain(e => e.Identity.CaseId != null && e.Identity.CaseIdSource == source);
+        cases.Should().OnlyContain(e => e.Identity.CaseId != null && e.Identity.CaseIdSource == CaseIdSource.Producer);
         cases.Select(e => e.Identity.Key).Should().OnlyHaveUniqueItems();
     }
 }

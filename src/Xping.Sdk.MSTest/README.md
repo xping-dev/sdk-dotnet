@@ -1,6 +1,6 @@
 # Xping.Sdk.MSTest
 
-MSTest adapter for the Xping SDK, for MSTest 3.8 or later. It records each test execution to the
+MSTest adapter for the Xping SDK, for MSTest 4. It records each test execution to the
 local store, which the `xping` CLI reads. It makes no network calls. The test project must target .NET
 Framework 4.6.2 or later, or .NET 8 or later.
 
@@ -12,9 +12,9 @@ dotnet add package Xping.Sdk.MSTest --prerelease
 
 All Xping packages are prereleases, so the command needs `--prerelease`.
 
-The adapter needs **MSTest 3.8 or later** (`MSTest.TestFramework` and `MSTest.TestAdapter`). MSTest
-3.7 skips `[AssemblyCleanup]` when tests run in parallel at method level, and that method ends the
-Xping session.
+The adapter needs **MSTest 4** (`MSTest.TestFramework` and `MSTest.TestAdapter`). MSTest 4 moved
+`TestContext` to another assembly, so an adapter built for one major version can't be used with the
+other.
 
 ## Quick start
 
@@ -49,7 +49,27 @@ public class CalculatorTests : XpingTestBase
 - `FinalizeAndShutdownAsync` ends the session and writes it to the local store. It never throws:
   a session that can't be written is logged, and your run's result stands.
 - `XpingTestBase` records each test in its `[TestInitialize]` and `[TestCleanup]` methods. The SDK
-  records only the tests of classes that inherit from it.
+  records only the tests of classes that inherit from it, or every test with the hooks below.
+
+### Without a base class
+
+Instead of inheriting `XpingTestBase`, you can record every test in the assembly from MSTest's
+global test hooks:
+
+```csharp
+[TestClass]
+public static class XpingHooks
+{
+    [GlobalTestInitialize]
+    public static void Start(TestContext context) => XpingTestHooks.TestStarting(context);
+
+    [GlobalTestCleanup]
+    public static void Finish(TestContext context) => XpingTestHooks.TestFinished(context);
+}
+```
+
+Keep `XpingSetup` as well: it starts and ends the session. A class that inherits `XpingTestBase` is
+left to the base class, so no test is recorded twice.
 
 When you run `dotnet test` in a terminal, the SDK prints a line when the session starts, and one
 when it writes the session:
@@ -99,7 +119,7 @@ time to write the session.
   A test stopped by `[Timeout]` is recorded as `Timeout`, with the budget it declared. A test
   stopped by a run-wide `TestTimeout` is recorded as `Timeout` without a budget. With cooperative
   cancellation (`CooperativeCancellation = true`, or turned on for the whole run), a timed-out test
-  is recorded as `Failed` if it observes its token, or `Passed` if it ignores the token, as MSTest
+  is recorded as `Timeout` if it observes its token, or `Passed` if it ignores the token, as MSTest
   reports it. See
   [Known limitations](https://docs.xping.io/sdk/troubleshooting/known-limitations.html#timeouts).
 - The duration and start time, and for a failure the exception type, the error message, the stack

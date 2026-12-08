@@ -112,7 +112,7 @@ public abstract class XpingTestBase
         }
     }
 
-    private static TestExecution CreateTestExecution(
+    internal static TestExecution CreateTestExecution(
         XpingBaseServices services,
         TestContext context,
         Type testClass,
@@ -127,7 +127,7 @@ public abstract class XpingTestBase
         var observed = new ObservedTest
         {
             Binary = binary,
-            RunClass = context.FullyQualifiedTestClassName ?? testClass.FullName ?? testClass.Name,
+            RunClass = context.FullyQualifiedTestClassName is { Length: > 0 } runClass ? runClass : testClass.FullName ?? testClass.Name,
             MethodName = testMethod?.Name ?? MethodNameOf(context.TestName),
             Method = testMethod,
             Arguments = ExtractDataRowParameters(context),
@@ -332,9 +332,9 @@ public abstract class XpingTestBase
 
         int milliseconds = attribute.Timeout;
 
-        // TestTimeout.Infinite is a declaration that the test may run without limit, which is not the
-        // same as declaring nothing. Recorded as such so a reader can tell the two apart.
-        if (milliseconds == (int)TestTimeout.Infinite || milliseconds <= 0)
+        // int.MaxValue (MSTest 3's TestTimeout.Infinite) declares that the test may run without limit,
+        // which is not the same as declaring nothing. Recorded as such so a reader can tell them apart.
+        if (milliseconds == int.MaxValue || milliseconds <= 0)
             return TimeoutBudget.Infinite;
 
         return TimeoutBudget.Declared(TimeSpan.FromMilliseconds(milliseconds));

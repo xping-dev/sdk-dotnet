@@ -50,8 +50,8 @@ An xUnit v3 test project is an executable. Xping records it however it runs:
 - Failure message, exception type and stack trace, and where in the lifecycle the test failed: a
   fixture of any scope, the constructor, `InitializeAsync`, the body, or `Dispose`
 - The test's name: the method's declaring class and name, with `+` between nested classes
-- Each theory row as its own case of the test, told apart by its arguments. A row xUnit did not
-  enumerate at discovery is told apart by its display name.
+- Each theory row as its own case of the test, told apart by its real arguments, whether or not
+  xUnit enumerated it at discovery. The adapter turns on synchronous message reporting to read them.
 - The assembly, and the target framework from the build's output folder (`bin/Release/net8.0`)
 - Source file and line relative to the repository root, and a fingerprint pinned with
   `[XpingFingerprint]`
@@ -102,8 +102,6 @@ process before any test runs. A session that can't be written never fails the ru
 - On Microsoft.Testing.Platform with `--report-trx`, a timed-out test that passed
   `TestContext.Current.CancellationToken` to its hung call can crash the TRX report (exit 7). This is
   an xUnit v3 bug ([xunit/xunit#3669](https://github.com/xunit/xunit/issues/3669)).
-- Two theory rows that xUnit did not enumerate at discovery, and whose arguments display the same
-  way, share one identity.
 
 See [Known Limitations](https://docs.xping.io/sdk/troubleshooting/known-limitations.html#xunit-v3).
 

@@ -68,20 +68,20 @@ public sealed class XpingTestFrameworkTests(WholeProbeRun probe) : IClassFixture
     }
 
     /// <summary>
-    /// This run does not pre-enumerate theories, as xUnit's own console runner does not, and a case
-    /// that was not pre-enumerated carries no arguments. Were the rows not told apart by the arguments
-    /// in their display names, both would share one identity and their history would merge. The case
-    /// is labelled as the display name's, never the producer's.
+    /// This run does not pre-enumerate theories, as xUnit's own console runner does not, so the case
+    /// xUnit runs carries no arguments. Each row's own arguments still reach the sink: the executor
+    /// turns on synchronous message reporting, and the row is read from its TestContext.
     /// </summary>
     [Fact]
-    public void TheoryRowsAreRecordedSeparatelyByTheirDisplayName()
+    public void TheoryRowsAreRecordedSeparatelyWithTheirRealArguments()
     {
         TestIdentity first = _run.Execution("OutcomeTests.Theory(value: 1)").Identity;
         TestIdentity second = _run.Execution("OutcomeTests.Theory(value: 2)").Identity;
 
         Assert.NotEqual(first.Key, second.Key);
         Assert.Equal(first.FullyQualifiedName, second.FullyQualifiedName);
-        Assert.Equal(CaseIdSource.DisplayName, first.CaseIdSource);
+        Assert.Equal(CaseIdSource.Producer, first.CaseIdSource);
+        Assert.Equal("1", first.CaseId);
     }
 
     [Fact]

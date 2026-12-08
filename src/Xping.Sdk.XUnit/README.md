@@ -48,8 +48,9 @@ The full guide is [Quick start: xUnit](https://docs.xping.io/sdk/getting-started
 - The duration and start time, and for a failure the exception type, the error message, the stack
   trace and where it failed: a fixture, the constructor, the body, or `Dispose`
 - The test's name: the method's declaring class and name, with `+` between nested classes
-- Each theory row as a separate case of the test, told apart by its arguments. A row xUnit did not
-  enumerate at discovery is told apart by its display name.
+- Each theory row as a separate case of the test, told apart by its arguments. xUnit v2 doesn't
+  hand over the arguments of a row it did not enumerate at discovery (data it can't serialize, or
+  pre-enumeration turned off); that row's case comes from its display name, and the session says so.
 - The assembly, and the target framework from the build's output folder (`bin/Release/net8.0`)
 - The source file and line of the test, relative to the repository root
 - Retries by xRetry: each attempt, with its number

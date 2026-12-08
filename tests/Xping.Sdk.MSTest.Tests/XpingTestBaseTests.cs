@@ -95,7 +95,7 @@ public class XpingTestBaseTests
         {
         }
 
-        [Timeout(TestTimeout.Infinite)]
+        [Timeout(int.MaxValue)]
         public static void InfiniteTimeout()
         {
         }

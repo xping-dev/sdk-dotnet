@@ -155,6 +155,7 @@ internal sealed class XpingMessageSink : IMessageSink
             TestCase = testCase,
             DisplayName = testStarting.TestDisplayName,
             StartTime = testStarting.StartTime.UtcDateTime,
+            Arguments = RunningTestArguments(testStarting.TestUniqueID),
         });
     }
 
@@ -257,8 +258,8 @@ internal sealed class XpingMessageSink : IMessageSink
             RunClass = testCase.TestClassName,
             MethodName = testCase.TestMethodName,
             Method = testCase.TestMethod.Method,
-            Arguments = ResolveArguments(testCase),
-            CaseFromDisplayName = testCase.TestMethod.Parameters.Count > 0 && ResolveArguments(testCase) is null,
+            Arguments = data.Arguments ?? ResolveArguments(testCase),
+            CaseFromDisplayName = testCase.TestMethod.Parameters.Count > 0 && (data.Arguments ?? ResolveArguments(testCase)) is null,
             DisplayName = data.DisplayName,
             ReportedSourceFile = testCase.SourceFilePath,
             ReportedSourceLine = testCase.SourceLineNumber,
@@ -485,5 +486,17 @@ internal sealed class XpingMessageSink : IMessageSink
         public IXunitTestCase TestCase { get; set; } = null!;
         public string DisplayName { get; set; } = string.Empty;
         public DateTime StartTime { get; set; }
+        public object?[]? Arguments { get; set; }
     }
+
+    /// <summary>
+    /// The arguments of the test xUnit is starting, read from its <see cref="Xunit.TestContext"/>. Every row
+    /// has them there, pre-enumerated or not, but only on the test's own flow: the executor turns on
+    /// synchronous message reporting so <c>ITestStarting</c> arrives on it.
+    /// </summary>
+    private static object?[]? RunningTestArguments(string testUniqueId) =>
+        Xunit.TestContext.Current.Test is IXunitTest { TestMethodArguments: { Length: > 0 } arguments } test
+            && string.Equals(test.UniqueID, testUniqueId, StringComparison.Ordinal)
+            ? arguments
+            : null;
 }

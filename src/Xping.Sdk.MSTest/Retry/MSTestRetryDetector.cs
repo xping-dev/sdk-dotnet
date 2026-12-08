@@ -203,19 +203,17 @@ public sealed class MSTestRetryDetector : IMSTestRetryDetector
     private static int GetPublishedAttemptNumber(TestContext testContext)
     {
         // Check for a retry attempt in test properties (some retry libraries set this)
-        if (testContext.Properties.Contains("RetryAttempt"))
+        if (testContext.Properties.TryGetValue("RetryAttempt", out object? attemptObj)
+            && attemptObj != null && int.TryParse(attemptObj.ToString(), out int attempt))
         {
-            var attemptObj = testContext.Properties["RetryAttempt"];
-            if (attemptObj != null && int.TryParse(attemptObj.ToString(), out int attempt))
-                return attempt;
+            return attempt;
         }
 
         // Check for retry count property (0-indexed)
-        if (testContext.Properties.Contains("RetryCount"))
+        if (testContext.Properties.TryGetValue("RetryCount", out object? countObj)
+            && countObj != null && int.TryParse(countObj.ToString(), out int count))
         {
-            var countObj = testContext.Properties["RetryCount"];
-            if (countObj != null && int.TryParse(countObj.ToString(), out int count))
-                return count + 1;
+            return count + 1;
         }
 
         // Try to extract from the test name

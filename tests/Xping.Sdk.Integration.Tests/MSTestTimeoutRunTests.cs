@@ -57,8 +57,9 @@ public sealed class MSTestTimeoutRunTests : IDisposable
             execution.Duration.Should().BeGreaterThanOrEqualTo(TimeSpan.FromMilliseconds(400), name);
         }
 
-        // Cooperative timeouts reach cleanup looking like an ordinary failure or pass (known limitation).
-        executions["CooperativeTimeoutTest_ObservesToken"].Outcome.Should().Be(TestOutcome.Failed);
+        // MSTest 4 reports a cooperative timeout whose test observed the cancelled token as a timeout.
+        // One that ignores the token still reaches cleanup looking like a pass (known limitation).
+        executions["CooperativeTimeoutTest_ObservesToken"].Outcome.Should().Be(TestOutcome.Timeout);
         executions["CooperativeTimeoutTest_IgnoresToken"].Outcome.Should().Be(TestOutcome.Passed);
     }
 }

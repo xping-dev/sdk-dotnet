@@ -36,9 +36,13 @@
         <DefaultItemExcludes>$(DefaultItemExcludes);bin/**;obj/**</DefaultItemExcludes>
     </PropertyGroup>
 
-    <ItemGroup Condition="'$(XpingTestRunner)' == 'MTP' AND ('$(MSBuildProjectName)' == 'SampleApp.NUnit' OR '$(MSBuildProjectName)' == 'SampleApp.MSTest')">
-        <!-- Matches the Microsoft.Testing.Platform 1.9 that both runners ship with; enables report-trx. -->
+    <!-- Each matches the Microsoft.Testing.Platform its runner ships with; enables report-trx. -->
+    <ItemGroup Condition="'$(XpingTestRunner)' == 'MTP' AND '$(MSBuildProjectName)' == 'SampleApp.NUnit'">
         <PackageReference Include="Microsoft.Testing.Extensions.TrxReport" Version="1.9.1" />
+    </ItemGroup>
+
+    <ItemGroup Condition="'$(XpingTestRunner)' == 'MTP' AND '$(MSBuildProjectName)' == 'SampleApp.MSTest'">
+        <PackageReference Include="Microsoft.Testing.Extensions.TrxReport" Version="2.5.3" />
     </ItemGroup>
 
     <!--

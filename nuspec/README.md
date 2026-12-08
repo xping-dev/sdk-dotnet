@@ -82,7 +82,8 @@ Add one line to `AssemblyInfo.cs`:
 ### MSTest
 
 Add one class that starts and ends the Xping session, and make your test classes inherit from
-`XpingTestBase`:
+`XpingTestBase` (or record every test from MSTest's global test hooks with `XpingTestHooks`; see the
+`Xping.Sdk.MSTest` README):
 
 ```csharp
 using System.Threading.Tasks;
@@ -141,7 +142,7 @@ It has four settings, in an `Xping` section of `appsettings.json` or as environm
 
 - .NET Framework 4.6.2 or later, or .NET 8 or later (the packages target .NET Standard 2.0)
 - NUnit 3.14 or later, xUnit 2.9.2 or later (`Xping.Sdk.XUnit`), xUnit v3 4.0.2 or later
-  (`Xping.Sdk.XUnit.V3`), or MSTest 3.8 or later
+  (`Xping.Sdk.XUnit.V3`), or MSTest 4
 - The .NET 10 SDK or runtime, for the `xping` CLI
 
 ## Documentation

@@ -68,7 +68,7 @@ takes `Xping.Sdk.XUnit.V3`.
 
 The SDK records each run. The `xping` CLI that reads them lives in [xping-dev/xping](https://github.com/xping-dev/xping).
 
-> Your test projects can target .NET Framework 4.6.2 or later, or .NET 8 or later. The MSTest adapter needs MSTest 3.8 or later.
+> Your test projects can target .NET Framework 4.6.2 or later, or .NET 8 or later. The MSTest adapter needs MSTest 4.
 
 ### 2. Turn on tracking
 
@@ -104,7 +104,8 @@ Keep the `[OneTimeTearDown]` method. The SDK writes the run when the session end
 this method the session never ends.
 
 **MSTest**: add one class that starts and ends the Xping session, and make your test classes
-inherit from `XpingTestBase`:
+inherit from `XpingTestBase` (or record every test from MSTest's global test hooks with
+`XpingTestHooks`; see the `Xping.Sdk.MSTest` README):
 
 ```csharp
 using System.Threading.Tasks;

@@ -26,6 +26,12 @@ internal sealed class XpingTestFrameworkExecutor(
         TestBinary binary = TestBinary.Of(TestAssembly.Assembly, TestAssembly.AssemblyPath);
         XpingContext.SetTestBinary(binary);
 
+        // Delivers each test's messages on its own flow, where TestContext names the running test and
+        // its real arguments; xUnit's default reporter thread has neither (Spec 061 §4).
+        // The key xunit.v3.runner.common's SetSynchronousMessageReporting writes; that package is the
+        // runner's, not an extension's, so it is set by name.
+        executionOptions.SetValue<bool?>("xunit.execution.SynchronousMessageReporting", true);
+
         var trackingSink = new XpingMessageSink(executionMessageSink, testCases, services.RetryDetector, binary);
 
         return base.RunTestCases(testCases, trackingSink, executionOptions, cancellationToken);
