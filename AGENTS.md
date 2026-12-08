@@ -6,8 +6,8 @@ infer from the code. If something here goes stale, fix it in the same change.
 ## What this is
 
 Xping SDK records .NET test executions (NUnit, xUnit v2 and v3, MSTest) and either keeps them in a local
-store or uploads them to Xping Cloud. The `xping` CLI analyzes the local store and reports
-flaky, slow, and newly broken tests.
+store or uploads them to Xping Cloud. The `xping` CLI that reads the local store lives in
+[xping-dev/xping](https://github.com/xping-dev/xping).
 
 Nothing is released yet. There is no compatibility contract: rename, reshape, or delete public
 APIs and stored formats freely. No `[Obsolete]` shims, legacy overloads, or migration code.
@@ -19,7 +19,6 @@ dotnet build -c Release                              # warnings are errors
 dotnet test tests/Xping.Sdk.Core.Tests -c Release    # one project; see ci.yml for the full list
 dotnet test --filter "FullyQualifiedName~Uploader"   # one area
 dotnet format --verify-no-changes                    # style check
-dotnet run --project src/Xping.Cli -- report         # run the CLI against the local store
 ```
 
 Before calling a change done: build is clean and the affected test projects pass.
@@ -34,10 +33,9 @@ Before calling a change done: build is clean and the affected test projects pass
 | `src/Xping.Sdk.XUnit.V3` | netstandard2.0 | xUnit v3: `XpingTestFramework` (`[assembly: TestFramework(typeof(...))]`) |
 | `src/Xping.Sdk.MSTest` | netstandard2.0 | `XpingTestBase` + `XpingContext` (MSTest ≥ 3.8) |
 | `src/Xping.Sdk.Shared` | netstandard2.0 | Internal helpers and polyfills; not a public package |
-| `src/Xping.Cli` | net10.0 | `xping report / where / clear` (System.CommandLine) |
 | `tests/*` | net10.0 | xUnit tests per project, plus integration tests and benchmarks |
 | `samples/*` | | One sample app per framework |
-| `docs/internals/` | | Design notes; `implementation-specs/` holds the 1.0.0-rc CLI specs. The docs site is in [xping-dev/docs](https://github.com/xping-dev/docs) |
+| `docs/internals/` | | Design notes. The docs site is in [xping-dev/docs](https://github.com/xping-dev/docs) |
 
 ## Architecture rules
 
@@ -60,9 +58,7 @@ Before calling a change done: build is clean and the affected test projects pass
   Samples reference the SDK as projects, so `samples/Directory.Build.targets` imports it directly.
 - **HTTP resilience** uses `Microsoft.Extensions.Http.Resilience`, not raw Polly.
 - **Serialization** goes through `IXpingSerializer` (System.Text.Json, camelCase, enums as
-  strings). Don't call `JsonSerializer` directly. Exception: the CLI's documented `--json` output
-  (`ReportJsonOptions`, `AuthJson`) uses its own options, because it writes nulls and must not move
-  with the SDK wire format.
+  strings). Don't call `JsonSerializer` directly.
 - The product is **Xping Cloud**, never "Dashboard".
 
 ## Code style
@@ -96,28 +92,20 @@ Enforced by `.editorconfig` and `Directory.Build.props` (`AnalysisMode=All`,
   `IEnvironmentVariableProvider` — no `Thread.Sleep`, no real env vars, no network. Exception:
   a test of how the SDK reads the process environment itself (the `XPING_*` binding, or proof that
   something ignores a variable) sets the real one, in the `Sequential` collection, and clears it.
-  These test projects record themselves, so a test must never point the CLI or a store at a fixture
+  These test projects record themselves, so a test must never point a store at a fixture
   through the process environment.
 - The xUnit v3 adapter's tests run on xUnit v3 themselves (vstest, `xunit.v3.mtp-off`) and drive a
   real v3 pipeline over `tests/Xping.Sdk.XUnit.V3.Probe`, a class library whose tests fail on purpose.
 - The integration tests (`tests/Xping.Sdk.Integration.Tests`) build and run each sample in a child
   process, ~4 minutes. CI skips them on PRs and runs them on pushes to `main` and in `nightly.yml`.
   A PR that changes an adapter, `buildTransitive/` targets or `samples/` runs them before merging.
-- The integration tests run printed repro commands through `/bin/sh` and through `pwsh`
-  (PowerShell 7.3+, e.g. `brew install powershell`). Without pwsh those rows fail and say so.
 - Adapter behavior that depends on a test runner (vstest shutdown, MSTest cleanup, xUnit
   discovery) needs a test against that framework, not just a mock.
-- The CLI's Monte Carlo calibration tests (false-positive rates and power) are tagged
-  `Category=Calibration`. CI skips them on PRs and runs them in `nightly.yml`. A PR that changes
-  `src/Xping.Cli/Report/Scoring/**` or `src/Xping.Cli/Report/Providers/**` runs
-  `dotnet test tests/Xping.Cli.Tests -c Release --filter Category=Calibration` before merging.
 
 ## Workflow
 
 - Branch off `main`; one issue per PR.
-- Conventional commits with scope: `fix(sdk): …`, `feat(cli): …`, `docs: …`. Subject says what
+- Conventional commits with scope: `fix(sdk): …`, `feat(nunit): …`, `docs: …`. Subject says what
   the user sees change, and references the issue: `(#123)`.
-- CLI report work follows the specs in `docs/internals/implementation-specs/`. If the code
-  needs to diverge, amend the spec first, in the same PR.
 - User-visible changes update the relevant adapter `README.md` in the same PR, and the `sdk/` pages in [xping-dev/docs](https://github.com/xping-dev/docs) in a linked PR.
 - Never commit secrets, `bin/`, `obj/`, `coverage/`.

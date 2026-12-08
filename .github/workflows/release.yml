@@ -41,20 +41,6 @@ jobs:
     - name: Pack all SDK packages
       run: dotnet pack -c Release --no-build -p:Version=${{ steps.get_version.outputs.VERSION }} -o _build/nuget
     
-    - name: Verify the CLI tool installs and runs
-      run: |
-        set -euo pipefail
-        dotnet tool install -g Xping.Cli \
-          --add-source _build/nuget \
-          --version ${{ steps.get_version.outputs.VERSION }}
-        export PATH="$PATH:$HOME/.dotnet/tools"
-        xping --version
-        xping --help
-        # The usage line comes from the entry assembly, so it silently reverts to "Xping.Cli"
-        # if AssemblyName is ever dropped from the csproj. Only an installed tool can catch it -
-        # in-process tests see the test host's name instead.
-        xping --help | grep -q 'xping \[command\]'
-
     - uses: actions/upload-artifact@v7
       with:
         name: nuget
@@ -101,7 +87,6 @@ jobs:
           gh release upload --repo xping-dev/sdk-dotnet ${GITHUB_REF_NAME} _build/nuget/Xping.Sdk.XUnit.${{ steps.get_version.outputs.VERSION }}.nupkg
           gh release upload --repo xping-dev/sdk-dotnet ${GITHUB_REF_NAME} _build/nuget/Xping.Sdk.XUnit.V3.${{ steps.get_version.outputs.VERSION }}.nupkg
           gh release upload --repo xping-dev/sdk-dotnet ${GITHUB_REF_NAME} _build/nuget/Xping.Sdk.MSTest.${{ steps.get_version.outputs.VERSION }}.nupkg
-          gh release upload --repo xping-dev/sdk-dotnet ${GITHUB_REF_NAME} _build/nuget/Xping.Cli.${{ steps.get_version.outputs.VERSION }}.nupkg
         env:
           GH_TOKEN: ${{ github.token }}
 

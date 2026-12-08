@@ -6,7 +6,7 @@ Nothing is pushed to nuget.org from here. Publishing the draft (after you edit i
 notes) triggers .github/workflows/release.yml, which packs the tagged commit and pushes it with
 NuGet trusted publishing. That push cannot be undone - nuget.org only unlists - so the script
 checks everything it can first: main is clean and in sync, CI passed on HEAD, the version is
-new on nuget.org, and the packages build and the CLI tool installs and runs.
+new on nuget.org, and every package builds and packs.
 
 Usage:
     python scripts/release.py                  # current version, commits since it, next candidates
@@ -37,7 +37,7 @@ REPO = Path(__file__).resolve().parent.parent
 GITHUB_REPO = "xping-dev/sdk-dotnet"
 CI_WORKFLOW = "ci.yml"
 PACKAGES = ["Xping.Sdk.Core", "Xping.Sdk.NUnit", "Xping.Sdk.XUnit", "Xping.Sdk.XUnit.V3",
-            "Xping.Sdk.MSTest", "Xping.Cli"]
+            "Xping.Sdk.MSTest"]
 
 # Tagged before the vX.Y.Z-rc.N scheme. SemVer ranks "rc1" above "rc.8", so counting them would
 # block every later release candidate; their GitHub releases stay as they are.
@@ -262,7 +262,7 @@ def confirm(prompt: str) -> bool:
 
 
 def build_and_pack(version: Version) -> None:
-    """Pack as release.yml does and check that the CLI tool installs and runs."""
+    """Pack as release.yml does and check that every package was packed."""
     step(f"Building and packing {version}")
     with tempfile.TemporaryDirectory(prefix="xping-release-") as temp:
         out = Path(temp, "nuget")
@@ -273,20 +273,6 @@ def build_and_pack(version: Version) -> None:
         missing = [p for p in PACKAGES if not (out / f"{p}.{version}.nupkg").exists()]
         if missing:
             raise ReleaseError(f"not packed: {', '.join(missing)}")
-
-        step("Installing the CLI tool from the packages")
-        tools = Path(temp, "tools")
-        # A private package cache: a failed earlier attempt at this version may have cached an older
-        # build of the same version, and the install would take that instead.
-        run("dotnet", "tool", "install", "Xping.Cli", "--tool-path", str(tools), "--add-source", str(out),
-            "--version", str(version), env={"NUGET_PACKAGES": str(Path(temp, "packages"))})
-        xping = str(tools / "xping")
-        reported = run(xping, "--version").stdout
-        if not reported.startswith(str(version)):
-            raise ReleaseError(f"xping --version printed {reported!r}, expected {version}")
-        if "xping [command]" not in run(xping, "--help").stdout:
-            raise ReleaseError("xping --help does not show the usage line 'xping [command]'")
-        print(f"  xping --version: {reported}")
 
 
 def create_draft_release(version: Version) -> str:

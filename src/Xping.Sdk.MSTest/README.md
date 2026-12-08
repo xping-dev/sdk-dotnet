@@ -116,7 +116,7 @@ record it.
 
 Without an API key, the SDK runs in local-only mode: it writes every run to `.xping/` in your
 repository and makes no network calls. Read the history with the `xping` CLI
-(`dotnet tool install -g Xping.Cli --prerelease`, then `xping report`).
+([xping-dev/xping](https://github.com/xping-dev/xping)).
 
 To upload to Xping Cloud, create a key under **Settings → API keys**, with only the Upload scope,
 and set it as an environment variable:
@@ -160,7 +160,7 @@ ended the session, and the SDK ended it when the test process exited. Make sure 
 declares the `XpingSetup` class from the [quick start](#quick-start), and that nothing in its
 `[AssemblyCleanup]` method throws before the `FinalizeAndShutdownAsync` call.
 
-The SDK writes the local store before it uploads, so `xping report` still sees the run. On vstest,
+The SDK writes the local store before it uploads, so the `xping` CLI still sees the run. On vstest,
 the upload to Xping Cloud usually does not finish: vstest stops the test process 100 ms after the
 run, which is less than one network round trip. To give the upload time, set this timeout in the
 environment that runs `dotnet test`. The parent process reads it, so the SDK cannot set it for

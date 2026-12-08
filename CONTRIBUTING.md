@@ -9,7 +9,7 @@ dotnet format --verify-no-changes                    # style check
 ```
 
 Branch off `main`, one issue per PR, and use conventional commits with a scope:
-`fix(sdk): …`, `feat(cli): …`, `docs: …`.
+`fix(sdk): …`, `feat(nunit): …`, `docs: …`.
 
 ## Dogfooding
 
@@ -23,12 +23,12 @@ registered in each project's `AssemblyInfo.cs`:
 [assembly: TestFramework("Xping.Sdk.XUnit.XpingTestFramework", "Xping.Sdk.XUnit")]
 ```
 
-Core, NUnit adapter, MSTest adapter, Integration and CLI tests are tracked. `Xping.Sdk.XUnit.Tests`
+Core, NUnit adapter, MSTest adapter and Integration tests are tracked. `Xping.Sdk.XUnit.Tests`
 and `Xping.Sdk.XUnit.V3.Tests` are not: their tests shut down and recreate the static `XpingContext` the framework records into,
 which would split the run into fragments.
 
 **Project names.** There is no configuration. Each test assembly reports into a Xping Cloud
-project named after it (`Xping.Sdk.Core.Tests`, `Xping.Cli.Tests`, …), which is the SDK default.
+project named after it (`Xping.Sdk.Core.Tests`, `Xping.Sdk.NUnit.Tests`, …), which is the SDK default.
 
 **CI.** `ci.yml` sets `XPING_ENABLED=true` and `XPING_APIKEY` from the `XPING_API_KEY` repository
 secret, which puts the SDK in Cloud mode. Pull requests from forks don't get secrets, so their runs
@@ -73,7 +73,7 @@ python scripts/release.py rc     # v1.0.0-rc.7 -> v1.0.0-rc.8; also patch, minor
 ```
 
 The script checks that CI passed on `HEAD` and that the version is new on nuget.org. It then
-packs the SDK, installs the CLI tool from those packages, pushes the tag and opens a **draft**
+packs the SDK, checks every package was packed, pushes the tag and opens a **draft**
 GitHub release. Write the title and notes, then publish the draft. Publishing runs
 `release.yml`, which waits for approval on the `nuget` environment, then pushes the packages to
 nuget.org and deploys the docs. Nothing is pushed to nuget.org from a local machine.
