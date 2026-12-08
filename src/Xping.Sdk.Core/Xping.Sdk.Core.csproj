@@ -75,9 +75,8 @@
     <PackageReference Include="Microsoft.Extensions.Logging" Version="10.0.15" />
     <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.15" />
     <PackageReference Include="Microsoft.Extensions.Options.ConfigurationExtensions" Version="10.0.15" />
-    <!-- The session model, identity, environment and store rules the CLI reads by (Spec 061).
-         TODO(spec 061 §11 step 5): the local pack until Xping.Session 2.0.0-alpha.N is published. -->
-    <PackageReference Include="Xping.Session" Version="2.0.0-alpha.1.local.1" />
+    <!-- The session model, identity, environment and store rules the CLI reads by (Spec 061). -->
+    <PackageReference Include="Xping.Session" Version="2.0.0-alpha.1" />
     <PackageReference Include="Serilog" Version="4.3.0" />
     <PackageReference Include="Serilog.Extensions.Logging" Version="10.0.0" />
     <PackageReference Include="Serilog.Sinks.Console" Version="6.1.1" />
