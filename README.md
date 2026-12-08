@@ -15,14 +15,14 @@
     Xping records every <code>dotnet test</code> run, including the runs on your own machine,
     so you can judge a test from its history instead of from one red run.
     <br />
-    <sub>Recording and local reports are free. They need no account and make no network calls.</sub>
+    <sub>Free and open source. No account, and no network calls: the history stays in your repository.</sub>
   </p>
 </div>
 
 <div align="center">
   <p align="center">
     <a href="#quick-start"><strong>Quick start</strong></a> •
-    <a href="#local-and-xping-cloud"><strong>Local and Xping Cloud</strong></a> •
+    <a href="#configuration"><strong>Configuration</strong></a> •
     <a href="#how-it-works"><strong>How it works</strong></a> •
     <a href="https://docs.xping.io"><strong>Documentation</strong></a> •
     <a href="https://docs.xping.io/sdk/troubleshooting/known-limitations.html"><strong>Known limitations</strong></a> •
@@ -51,21 +51,6 @@ When you, or a coding agent, fix a test from one red run, the usual fixes hide t
 Each of these fixes makes sense when you have only one run. Xping keeps the history of every run.
 The SDK records each test execution with its outcome, duration and environment. The `xping` CLI
 ([xping-dev/xping](https://github.com/xping-dev/xping)) reads that history. Your test code does not change.
-
----
-
-## Two ways to run Xping
-
-|                | **Local** | **Xping Cloud** |
-| -------------- | --------- | --------------- |
-| **Setup**      | SDK package | Also an API key with the Upload scope |
-| **Account**    | Not needed | Needed ([by invitation](#connect-to-xping-cloud)) |
-| **Your data**  | Stays in `.xping/` in your repository | Uploaded to Xping Cloud |
-| **History**    | Your machine, your runs | Every machine and branch, CI included |
-| **You get**    | Observations and evidence from local runs | Confidence scores, evidence levels, flaky detection, trends, PR comments |
-
-**Start locally.** Nothing leaves your machine. You can add an API key later without changing
-your test code.
 
 ---
 
@@ -153,9 +138,7 @@ normally do. The runs on your own machine count too.
 
 The `xping` CLI reads the history. See [xping-dev/xping](https://github.com/xping-dev/xping).
 
-No API key, no account and no network calls. The history stays in `.xping/` on your machine.
-
-[Run without an account →](https://docs.xping.io/sdk/getting-started/local-first.html)
+No account and no network calls. The history stays in `.xping/` in your repository.
 
 ### Guides for each framework
 
@@ -165,102 +148,54 @@ No API key, no account and no network calls. The history stays in `.xping/` on y
 
 ---
 
-## Local and Xping Cloud
-
-Locally, Xping reports **what it observed**. It does not give a test a score, and it does not name
-a cause. A few runs on one machine are not enough evidence for that. Xping Cloud scores tests,
-because it has the history of many machines, branches and CI jobs.
-
-|                                        | Local | Xping Cloud |
-| -------------------------------------- | :---: | :---: |
-| Pass and fail history, run by run       | ✓ | ✓ |
-| Tests that pass and fail inconsistently | ✓ | ✓ |
-| Tests that fail in every run            | ✓ | ✓ |
-| Duration and environment of each run    | ✓ | ✓ |
-| JSON output for agents and scripts      | ✓ | ✓ |
-| Confidence score per test               | — | ✓ |
-| Effective sample size (ESS) and evidence level | — | ✓ |
-| Flaky verdict and cause category        | — | ✓ |
-| Reliability trends                      | — | ✓ |
-| Comparison across environments          | — | ✓ |
-| History from CI, branches and teammates | — | ✓ |
-| Pull request comments (GitHub, GitLab, Azure DevOps) | — | ✓ |
-
-The confidence score is a number from 0 to 1. ESS is the effective sample size: the weighted
-number of runs behind the score.
-
----
-
-## Connect to Xping Cloud
-
-Set one environment variable. Your packages and test code stay the same.
-
-```bash
-export XPING_APIKEY="your-api-key"
-```
-
-Create the key in Xping Cloud under **Settings → API keys**. Create it with only the Upload scope.
-Set it as an environment variable on each machine and in CI. Never commit it.
-
-Each test assembly becomes its own Xping Cloud project. To send several assemblies to one project,
-set `XPING_PROJECTID` or add `ProjectId` to `appsettings.json`.
-
-The SDK uploads the results while the tests run and at the end of each run. Xping Cloud combines
-the runs from every machine, branch and CI job, so a test that fails only on a teammate's laptop is
-part of the history. [app.xping.io](https://app.xping.io) shows a confidence score per test, the
-evidence behind it, flaky tests and their cause category, and trends across environments. Xping
-Cloud also comments on pull requests in GitHub, GitLab and Azure DevOps.
-
-> **Xping Cloud access is by invitation.** [Request access](https://xping.io/contact?pilot=True).
-> The local report stays free and needs no account.
-
-To set up CI, see [Set up CI](https://docs.xping.io/sdk/getting-started/ci-cd-setup.html).
-
-### Two credentials
-
-The SDK uses the API key to upload. A key with only the Upload scope can write test runs and cannot read your data. So a key in your CI
-secrets, or on a contractor's laptop, adds runs to the history without giving read access.
-
----
-
 ## How it works
 
 <img src="docs/media/architecture-consumers.svg" width="820" alt="Xping architecture" />
 
 Each adapter connects to the execution pipeline of its framework and passes the results to
-`Xping.Sdk.Core`. Core records the results, detects the environment, writes the local store and
-uploads to Xping Cloud.
+`Xping.Sdk.Core`. Core records the results and, when the run ends, writes one session to the local
+store: `.xping/sessions/` at the root of your repository. The session is a gzipped JSON file in the
+`Xping.Session` format, written by the same `Xping.Session` package the CLI reads it with.
 
 - **Only the CLI reads the local store.** Use the `xping` CLI ([xping-dev/xping](https://github.com/xping-dev/xping)) to read it, not the
   files in `.xping/`.
-- **Not everyone uses a terminal.** People who do not run the tests, such as QA, team leads and
-  product managers, can open [app.xping.io](https://app.xping.io) and see the same history. This
-  repository holds the SDK. Its documentation is at
-  [docs.xping.io](https://docs.xping.io).
+- **A test keeps its name across runs.** Each test is named by its declaring method, with `+`
+  between nested classes. A parameterized test gets a case per set of arguments, taken from the
+  real arguments rather than the display name. `[XpingFingerprint("…")]` pins a test's identity
+  through a rename.
+- **A failed write never fails your run.** If the session can't be written, the SDK logs why and
+  your tests' result stands.
 
 ---
 
 ## Configuration
 
-You can configure the SDK with **environment variables**, **appsettings.json** or **code**.
-`XPING_*` environment variables win over the other sources. Keep the API key in an environment
-variable, so it never reaches source control.
+The SDK has four settings. You can set them with **environment variables**, **appsettings.json**
+(an `Xping` section) or **code**.
 
-```bash
-# Xping Cloud
-export XPING_APIKEY="your-api-key"
-export XPING_PROJECTID="your-project-id"   # optional: one project for every test assembly
-export XPING_BATCHSIZE="100"               # optional: results per upload batch
-export XPING_UPLOADSTACKTRACES="true"      # optional: also upload the stack trace text (off by default)
+| Setting | Default | Environment variable | What it does |
+| ------- | ------- | -------------------- | ------------ |
+| `Enabled` | `true` | `XPING_ENABLED` | Turns recording on or off. |
+| `LogLevel` | `Information` | `XPING_LOGLEVEL` | The lowest level of SDK message written to the console. `Debug` explains a session that was not written; `None` silences the SDK. |
+| `StrictMode` | `false` | `XPING_STRICTMODE` | Fails the run when the configuration is invalid or the SDK can't start, instead of running the tests untracked. A session that can't be written never fails the run. |
+| `LocalStorePath` | `.xping/` at the repository root | `XPING_LOCAL_STORE` | Where sessions are written. A relative path is read from the repository root. The CLI reads `XPING_LOCAL_STORE` too. |
 
-# Local and Xping Cloud
-export XPING_ENABLED="true"
-export XPING_LOGLEVEL="Information"
+The repository root is the folder of the nearest `.git` above the test binary, else of the nearest
+`.sln` or `.slnx`. If that folder can't be written, the store falls back to a folder under your
+local application data.
+
+The order, highest first: `XPING_*` variables, `Xping__*` variables, `appsettings.{Environment}.json`,
+`appsettings.json`, then the defaults. A value set in code is also overridden by the `XPING_*`
+variables, so a pipeline can change it without a code change.
+
+```json
+{
+  "Xping": {
+    "Enabled": true,
+    "LogLevel": "Information"
+  }
+}
 ```
-
-Without an API key from any source, and without StrictMode, the SDK writes to `.xping/` and makes
-no network calls. For every option,
-see the [Configuration reference](https://docs.xping.io/sdk/configuration/configuration-reference.html).
 
 ---
 
@@ -268,33 +203,21 @@ see the [Configuration reference](https://docs.xping.io/sdk/configuration/config
 
 ### What Xping records
 
-For each test execution, Xping records the test's name, outcome, duration and times, the error
-message and stack trace of a failure, its categories and traits, and its source file and line. For
-each run, it records the machine, the operating system, the .NET runtime, the time zone, and the CI
-build, branch, commit and the person behind the run. Outside CI, it records the branch and commit of
-your local git repository.
+For each test execution, the SDK records the test's name, case and assembly, the target framework
+of the build, its source file and line (relative to the repository root), its outcome, attempt,
+duration and start time, its timeout, and for a failure the exception type, the error message, the
+stack trace and where it failed. For each run, it records the operating system and architecture, the
+processor count, and in CI the provider, the run id and attempt, and the runner, image and job.
 
-**Error text**: Xping stores the error message word for word, and uploads it word for word to
-Xping Cloud. It contains whatever your test or your code put in it. Xping does not read your source
-code.
+**Error text**: the SDK stores the error message word for word. It contains whatever your test or
+your code put in it. Xping does not read your source code.
 
-[Data Xping collects](https://docs.xping.io/sdk/configuration/collected-data.html) lists every field, the personal data among them, and the switch for
-each one. The CI email and the local git author are off by default.
+### Where it goes
 
-### Local
-
-The history stays in `.xping/` in your repository. Without an API key, the SDK makes no network
-calls. The folder contains its own `.gitignore`, so git ignores it. To delete the history, delete
-the `.xping/` folder.
-
-### Xping Cloud
-
-The SDK uploads over HTTPS. Keep API keys in environment variables or CI secrets, never in source
-control. The SDK does not upload the stack trace text unless you set `UploadStackTraces`. Xping
-Cloud always receives a hash of the methods in the trace, without file paths or line numbers. The
-local store keeps the full trace. How long Xping Cloud keeps your data depends on your plan; see
-[xping.io/pricing](https://xping.io/pricing). The SDK is open source under the MIT license, so you
-can [read exactly what it sends](https://github.com/xping-dev/sdk-dotnet).
+Nowhere. The SDK makes no network calls. The history stays in `.xping/` in your repository. The
+folder contains its own `.gitignore`, so git ignores it. To delete the history, delete the `.xping/`
+folder. The SDK is open source under the MIT license, so you can
+[read exactly what it does](https://github.com/xping-dev/sdk-dotnet).
 
 ---
 
@@ -305,11 +228,9 @@ Patterns that show up in the run history:
 - **Intermittent failures**: the test passes and fails with no code change between runs.
 - **Parallel runs**: the test fails only when it runs at the same time as other tests.
 - **Shared state**: tests that fail together because they share a fixture or a resource.
-- **Time-based failures**: failures at one local time of day, at weekends, or around a
-  daylight-saving change.
+- **Time-based failures**: failures at one time of day, or around a date.
 - **Random data**: random inputs that sometimes hit an edge case.
 
-The local report shows the behaviour. Xping Cloud also gives a cause category.
 
 ---
 
@@ -317,7 +238,7 @@ The local report shows the behaviour. Xping Cloud also gives a cause category.
 
 | Path | Contents |
 | ---- | -------- |
-| `src/Xping.Sdk.Core` | Collection, environment detection, configuration, local store, upload |
+| `src/Xping.Sdk.Core` | Collection, configuration, and the session written at the end of the run |
 | `src/Xping.Sdk.XUnit` · `.XUnit.V3` · `.NUnit` · `.MSTest` | Framework adapters (xUnit v2, xUnit v3, NUnit, MSTest) |
 | `samples/` | A runnable example for each framework |
 | `docs/internals/` | Design notes. The site source for [docs.xping.io](https://docs.xping.io) is in [xping-dev/docs](https://github.com/xping-dev/docs) |
@@ -327,7 +248,6 @@ The local report shows the behaviour. Xping Cloud also gives a cause category.
 ## Documentation
 
 - [Get started](https://docs.xping.io/sdk/index.html#quick-start)
-- [Run without an account](https://docs.xping.io/sdk/getting-started/local-first.html)
 - [Known limitations](https://docs.xping.io/sdk/troubleshooting/known-limitations.html)
 - [Troubleshooting](https://docs.xping.io/sdk/troubleshooting/common-issues.html)
 

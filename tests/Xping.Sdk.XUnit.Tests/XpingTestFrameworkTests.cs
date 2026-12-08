@@ -163,7 +163,7 @@ public sealed class XpingTestFrameworkTests : IAsyncLifetime
     }
 
     private XpingConfiguration ScratchConfiguration() =>
-        new() { Mode = XpingMode.LocalOnly, LocalStorePath = _scratchStore };
+        new() { LocalStorePath = _scratchStore };
 
     private sealed class RecordingSink : LongLivedMarshalByRefObject, IMessageSink
     {

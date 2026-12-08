@@ -8,14 +8,13 @@
 
 The Xping SDK records every `dotnet test` run, including the runs on your own machine. With that
 history, the `xping` CLI tells you which tests behave consistently and which are flaky or broken.
-Recording and local reports are free, need no account and make no network calls.
+It is free, needs no account and makes no network calls.
 
 ## Features
 
-- 🔍 **Test execution tracking**: records the outcome, duration and environment of each test
-- 📊 **Local reports**: the `xping` CLI reports flaky, failing, slow and stopped tests from the run history
-- 🌐 **CI detection**: detects the CI platform, build, branch and pull request
-- ☁️ **Xping Cloud (optional)**: confidence scores, flaky detection and pull request comments
+- 🔍 **Test execution tracking**: records the outcome, duration and failure of each test, and the environment of the run
+- 📊 **Local history**: each run is written to `.xping/` in your repository, for the `xping` CLI to read
+- 🌐 **CI detection**: detects the CI provider, run, runner and job
 - 🎯 **Frameworks**: NUnit, xUnit v2, xUnit v3 and MSTest
 
 ## Installation
@@ -118,29 +117,25 @@ Run your tests several times, then read the history with the `xping` CLI from
 
 ## Configuration
 
-Without an API key, the SDK writes the history to `.xping/` in your repository and makes no network
-calls. To upload to Xping Cloud, set an API key as an environment variable. Create the key in
-Xping Cloud under **Settings → API keys**, with only the Upload scope. Never put it in
-`appsettings.json`, which is committed and copied into the build output.
+The SDK writes the history to `.xping/` at the root of your repository and makes no network calls.
+It has four settings, in an `Xping` section of `appsettings.json` or as environment variables.
+`XPING_*` environment variables win over every other source:
 
-```bash
-export XPING_APIKEY="your-api-key"
-```
-
-Other settings can go in `appsettings.json`. `XPING_*` environment variables win over it:
+| Setting | Default | Environment variable |
+| ------- | ------- | -------------------- |
+| `Enabled` | `true` | `XPING_ENABLED` |
+| `LogLevel` | `Information` | `XPING_LOGLEVEL` |
+| `StrictMode` | `false`: an invalid configuration is logged and the tests run untracked | `XPING_STRICTMODE` |
+| `LocalStorePath` | `.xping/` at the repository root | `XPING_LOCAL_STORE` |
 
 ```json
 {
   "Xping": {
     "Enabled": true,
-    "BatchSize": 100,
-    "FlushInterval": "00:00:30"
+    "LogLevel": "Information"
   }
 }
 ```
-
-For every option, see the
-[Configuration reference](https://docs.xping.io/sdk/configuration/configuration-reference.html).
 
 ## Requirements
 
@@ -153,7 +148,6 @@ For every option, see the
 
 - **Documentation**: https://docs.xping.io
 - **Get started**: https://docs.xping.io/sdk/index.html#quick-start
-- **Run without an account**: https://docs.xping.io/sdk/getting-started/local-first.html
 - **GitHub repository**: https://github.com/xping-dev/sdk-dotnet
 
 ## Support

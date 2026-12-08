@@ -3,8 +3,8 @@
  * License: [MIT]
  */
 
-using Xping.Sdk.Core.Models.Executions;
 using Xping.Sdk.Core.Services.Retry;
+using Xping.Session.Models.Executions;
 
 namespace Xping.Sdk.MSTest.Tests.Retry;
 

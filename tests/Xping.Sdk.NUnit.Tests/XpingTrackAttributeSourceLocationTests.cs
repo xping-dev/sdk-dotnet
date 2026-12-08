@@ -11,11 +11,10 @@ using System.Threading.Tasks;
 using global::NUnit.Framework.Interfaces;
 using global::NUnit.Framework.Internal;
 using Moq;
-using Xping.Sdk.Core.Models.Executions;
-using Xping.Sdk.Core.Services.Collector;
-using Xping.Sdk.Core.Services.Diagnostics;
-using Xping.Sdk.Core.Services.Identity;
 using Xping.Sdk.Core.Services.Retry;
+using Xping.Sdk.Core.Services.Sessions;
+using Xping.Session.Diagnostics;
+using Xping.Session.Models.Executions;
 using Xunit;
 using Assert = Xunit.Assert;
 
@@ -29,22 +28,22 @@ using Assert = Xunit.Assert;
 /// which is enough to reach the assembly's debug symbols, so these tests drive NUnit's own test
 /// model rather than a stand-in: if a future NUnit stops populating that handle, they fail.
 /// </para>
-/// <para>
-/// The full <c>CreateTestExecution</c> cannot be driven from here — it reads
-/// <c>TestContext.CurrentContext.Result</c>, which only exists inside an NUnit run. The sample
-/// projects cover that end to end.
-/// </para>
 /// </remarks>
 public sealed class XpingTrackAttributeSourceLocationTests
 {
     private const string ThisFile = "XpingTrackAttributeSourceLocationTests.cs";
+
+    private static readonly TestBinary Binary = TestBinary.Of(typeof(XpingTrackAttributeSourceLocationTests).Assembly);
+
+    // The root every source path is made relative to: the one found from this test binary's folder.
+    private static string? Root => Binary.RepositoryRoot;
 
     [Fact]
     public void ATestNUnitBuiltCarriesAMethodHandleTheLookupCanLocate()
     {
         TestMethod test = TestFor(nameof(SampleTestMethod));
 
-        (string? file, int? line) = SourceLocationLookup.Of(test.Method?.MethodInfo);
+        (string? file, int? line) = SourceLocationLookup.Of(test.Method?.MethodInfo, Root);
 
         Assert.NotNull(file);
         Assert.EndsWith(ThisFile, file, StringComparison.Ordinal);
@@ -59,7 +58,7 @@ public sealed class XpingTrackAttributeSourceLocationTests
     {
         TestMethod test = TestFor(nameof(AsyncSampleTestMethod));
 
-        (string? file, int? line) = SourceLocationLookup.Of(test.Method?.MethodInfo);
+        (string? file, int? line) = SourceLocationLookup.Of(test.Method?.MethodInfo, Root);
 
         Assert.NotNull(file);
         Assert.EndsWith(ThisFile, file, StringComparison.Ordinal);
@@ -73,8 +72,8 @@ public sealed class XpingTrackAttributeSourceLocationTests
     [Fact]
     public void TwoTestsInOneFixtureResolveToDifferentLines()
     {
-        int? first = SourceLocationLookup.Of(TestFor(nameof(SampleTestMethod)).Method?.MethodInfo).Line;
-        int? second = SourceLocationLookup.Of(TestFor(nameof(AsyncSampleTestMethod)).Method?.MethodInfo).Line;
+        int? first = SourceLocationLookup.Of(TestFor(nameof(SampleTestMethod)).Method?.MethodInfo, Root).Line;
+        int? second = SourceLocationLookup.Of(TestFor(nameof(AsyncSampleTestMethod)).Method?.MethodInfo, Root).Line;
 
         Assert.NotNull(first);
         Assert.NotNull(second);
@@ -88,7 +87,7 @@ public sealed class XpingTrackAttributeSourceLocationTests
     [Fact]
     public void ATestWithNoMethodHandleResolvesToNothing()
     {
-        (string? file, int? line) = SourceLocationLookup.Of(null);
+        (string? file, int? line) = SourceLocationLookup.Of(null, Root);
 
         Assert.Null(file);
         Assert.Null(line);
@@ -107,9 +106,9 @@ public sealed class XpingTrackAttributeSourceLocationTests
     {
         TestIdentity identity = Identify(nameof(SampleTestMethod));
 
-        Assert.NotNull(identity.SourceFile);
-        Assert.EndsWith(ThisFile, identity.SourceFile, StringComparison.Ordinal);
-        AssertBodyStart(identity.SourceLineNumber, nameof(SampleTestMethod));
+        Assert.NotNull(identity.Source);
+        Assert.Equal("tests/Xping.Sdk.NUnit.Tests/" + ThisFile, identity.Source.File);
+        AssertBodyStart(identity.Source.Line, nameof(SampleTestMethod));
     }
 
     [Fact]
@@ -117,8 +116,8 @@ public sealed class XpingTrackAttributeSourceLocationTests
     {
         TestIdentity identity = Identify(nameof(AsyncSampleTestMethod));
 
-        Assert.NotNull(identity.SourceFile);
-        AssertBodyStart(identity.SourceLineNumber, nameof(AsyncSampleTestMethod));
+        Assert.NotNull(identity.Source);
+        AssertBodyStart(identity.Source.Line, nameof(AsyncSampleTestMethod));
     }
 
     /// <summary>
@@ -129,70 +128,20 @@ public sealed class XpingTrackAttributeSourceLocationTests
     public void TwoRecordedExecutionsCarryDifferentLines()
     {
         Assert.NotEqual(
-            Identify(nameof(SampleTestMethod)).SourceLineNumber,
-            Identify(nameof(AsyncSampleTestMethod)).SourceLineNumber);
+            Identify(nameof(SampleTestMethod)).Source?.Line,
+            Identify(nameof(AsyncSampleTestMethod)).Source?.Line);
     }
 
     /// <summary>
-    /// Runs the adapter's own execution builder and returns the identity it asked for.
+    /// Runs the adapter's own execution builder and returns the identity it built.
     /// </summary>
-    private static TestIdentity Identify(string methodName)
-    {
-        TestIdentity? captured = null;
-
-        var identityGenerator = new Mock<ITestIdentityGenerator>();
-        identityGenerator
-            .Setup(g => g.Generate(
-                It.IsAny<string>(),
-                It.IsAny<string>(),
-                It.IsAny<object[]?>(),
-                It.IsAny<string?>(),
-                It.IsAny<string?>(),
-                It.IsAny<int?>(),
-                It.IsAny<string?>()))
-            .Returns<string, string, object[]?, string?, string?, int?, string?>(
-                (_, assembly, _, _, sourceFile, sourceLineNumber, _) => captured = new TestIdentity
-                {
-                    Assembly = assembly,
-                    SourceFile = sourceFile,
-                    SourceLineNumber = sourceLineNumber
-                });
-
-        var executionTracker = new Mock<IExecutionTracker>();
-        executionTracker
-            .Setup(t => t.CreateExecutionContext(It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<int>()))
-            .Returns(new TestOrchestrationRecord());
-
-        object services = Activator.CreateInstance(
-            typeof(XpingAttributeServices),
-            BindingFlags.Instance | BindingFlags.NonPublic,
-            binder: null,
-            args:
-            [
-                executionTracker.Object,
-                new Mock<IRetryDetector<ITest>>().Object,
-                identityGenerator.Object
-            ],
-            culture: null)!;
-
-        MethodInfo create = typeof(XpingTrackAttribute).GetMethod(
-            "CreateTestExecution", BindingFlags.NonPublic | BindingFlags.Static)!;
-
-        create.Invoke(
-            null,
-            [
-                services,
-                TestFor(methodName),
-                DateTime.UtcNow,
-                DateTime.UtcNow,
-                TimeSpan.FromMilliseconds(1),
-                "worker-1",
-                typeof(XpingTrackAttributeSourceLocationTests).FullName
-            ]);
-
-        Assert.NotNull(captured);
-        return captured;
-    }
+    private static TestIdentity Identify(string methodName) =>
+        XpingTrackAttribute.CreateTestExecution(
+            new XpingAttributeServices(new Mock<IRetryDetector<ITest>>().Object),
+            TestFor(methodName),
+            Binary,
+            DateTime.UtcNow,
+            TimeSpan.FromMilliseconds(1)).Identity;
 
     /// <summary>
     /// Asserts a line is the start of the named probe's body.
@@ -205,7 +154,7 @@ public sealed class XpingTrackAttributeSourceLocationTests
     private static void AssertBodyStart(int? actual, string methodName)
     {
         Assert.NotNull(actual);
-        Assert.Equal(SourceLocationLookup.Of(TestFor(methodName).Method?.MethodInfo).Line, actual);
+        Assert.Equal(SourceLocationLookup.Of(TestFor(methodName).Method?.MethodInfo, Root).Line, actual);
     }
 
     // ---------------------------------------------------------------------

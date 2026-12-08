@@ -3,13 +3,13 @@
  * License: [MIT]
  */
 
-using Xping.Sdk.Core.Models.Executions;
+using Xping.Session.Models.Executions;
 
 namespace Xping.Sdk.MSTest.Tests;
 
 using System;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
-using Xping.Sdk.Core.Models;
+using Xping.Session.Models;
 using Xunit;
 using Assert = Xunit.Assert;
 
@@ -53,19 +53,15 @@ public class XpingTestBaseTests
     [Fact]
     public void ResolveTimeoutBudget_MethodWithoutTimeoutAttribute_ReturnsNoBudget()
     {
-        var (budget, source) = InvokeResolveTimeoutBudget(nameof(BudgetSamples.NoTimeout));
-
-        Assert.Null(budget);
-        Assert.Null(source);
+        Assert.Null(InvokeResolveTimeoutBudget(nameof(BudgetSamples.NoTimeout)));
     }
 
     [Fact]
     public void ResolveTimeoutBudget_MethodWithTimeoutAttribute_ReturnsDeclaredBudget()
     {
-        var (budget, source) = InvokeResolveTimeoutBudget(nameof(BudgetSamples.FiveSecondTimeout));
-
-        Assert.Equal(TimeSpan.FromSeconds(5), budget);
-        Assert.Equal(TimeoutBudgetSource.Declared, source);
+        Assert.Equal(
+            TimeoutBudget.Declared(TimeSpan.FromSeconds(5)),
+            InvokeResolveTimeoutBudget(nameof(BudgetSamples.FiveSecondTimeout)));
     }
 
     /// <summary>
@@ -73,21 +69,15 @@ public class XpingTestBaseTests
     /// that said nothing about how long it may run.
     /// </summary>
     [Fact]
-    public void ResolveTimeoutBudget_MethodWithInfiniteTimeout_ReturnsInfiniteWithNoBudget()
+    public void ResolveTimeoutBudget_MethodWithInfiniteTimeout_ReturnsInfinite()
     {
-        var (budget, source) = InvokeResolveTimeoutBudget(nameof(BudgetSamples.InfiniteTimeout));
-
-        Assert.Null(budget);
-        Assert.Equal(TimeoutBudgetSource.Infinite, source);
+        Assert.Equal(TimeoutBudget.Infinite, InvokeResolveTimeoutBudget(nameof(BudgetSamples.InfiniteTimeout)));
     }
 
     [Fact]
     public void ResolveTimeoutBudget_NullMethod_ReturnsNoBudget()
     {
-        var (budget, source) = InvokeResolveTimeoutBudget(methodName: null);
-
-        Assert.Null(budget);
-        Assert.Null(source);
+        Assert.Null(InvokeResolveTimeoutBudget(methodName: null));
     }
 
     /// <summary>
@@ -163,7 +153,7 @@ public class XpingTestBaseTests
         return (TestOutcome)result!;
     }
 
-    private static (TimeSpan? budget, TimeoutBudgetSource? source) InvokeResolveTimeoutBudget(string? methodName)
+    private static TimeoutBudget? InvokeResolveTimeoutBudget(string? methodName)
     {
         var method = typeof(XpingTestBase).GetMethod(
             "ResolveTimeoutBudget",
@@ -178,8 +168,7 @@ public class XpingTestBaseTests
             ? null
             : typeof(BudgetSamples).GetMethod(methodName, System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static);
 
-        var result = method.Invoke(null, new object?[] { target });
-        return ((TimeSpan? budget, TimeoutBudgetSource? source))result!;
+        return (TimeoutBudget?)method.Invoke(null, new object?[] { target });
     }
 
 }

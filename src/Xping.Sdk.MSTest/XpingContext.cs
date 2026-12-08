@@ -3,7 +3,6 @@
  * License: [MIT]
  */
 
-using System.Runtime.ExceptionServices;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -11,13 +10,12 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Xping.Sdk.Core;
 using Xping.Sdk.Core.Configuration;
 using Xping.Sdk.Core.Exceptions;
-using Xping.Sdk.Core.Models.Executions;
-using Xping.Sdk.Core.Services.Collector;
-using Xping.Sdk.Core.Services.Identity;
-using Xping.Sdk.Core.Services.LocalStore;
 using Xping.Sdk.Core.Services.Retry;
+using Xping.Sdk.Core.Services.Sessions;
 using Xping.Sdk.MSTest.Retry;
 using Xping.Sdk.Shared;
+using Xping.Session.Models;
+using Xping.Session.Models.Executions;
 
 namespace Xping.Sdk.MSTest;
 
@@ -45,9 +43,6 @@ public sealed class XpingContext : XpingContextOrchestrator
     {
         _logger = host.Services.GetRequiredService<ILogger<XpingContext>>();
     }
-
-    /// <inheritdoc/>
-    protected override string TestFramework => LocalSessionProperties.MSTestFramework;
 
     /// <summary>
     /// Initializes the Xping context with the default configuration, which loads from appsettings.json
@@ -96,10 +91,10 @@ public sealed class XpingContext : XpingContextOrchestrator
     public static void RecordTest(TestExecution execution) => Context.RecordTest(execution);
 
     /// <summary>
-    /// Flushes all pending test executions to Xping Cloud.
+    /// Names the test binary before its first test runs: the store is opened from its folder.
     /// </summary>
-    /// <returns>A task representing the asynchronous operation.</returns>
-    public static Task FlushAsync() => Context.FlushAsync();
+    /// <param name="binary">The test binary.</param>
+    internal static void SetTestBinary(TestBinary binary) => Context.UseTestBinary(binary);
 
     /// <summary>
     /// Starts the SDK, building the host unless <see cref="Initialize()"/> already has, and resolves the
@@ -120,70 +115,40 @@ public sealed class XpingContext : XpingContextOrchestrator
     }
 
     /// <summary>
-    /// Finalizes the Xping session and uploads all buffered test executions.
+    /// Writes the Xping session to the local store with every test execution recorded so far.
     /// </summary>
     /// <returns>A task representing the asynchronous operation.</returns>
     public static Task FinalizeAsync() => Context.FinalizeAsync();
 
     /// <summary>
-    /// Finalizes the Xping session and shuts down the context, matching the behavior MSTest's
-    /// <c>[AssemblyCleanup]</c> hook needs: uploads buffered executions, always releases the underlying
-    /// host, and then throws a strict-mode network error.
+    /// Writes the Xping session and shuts down the context. Call it from <c>[AssemblyCleanup]</c>. Always
+    /// releases the underlying host, and never throws.
     /// </summary>
-    /// <remarks>
-    /// MSTest fails the run on an exception from <c>[AssemblyCleanup]</c>: it reports the exception on
-    /// the last test result, which then shows as failed, and <c>dotnet test</c> exits non-zero with every
-    /// test that ran still in its reports. Every other error is logged and not thrown.
-    /// </remarks>
     /// <returns>A task representing the asynchronous operation.</returns>
-    /// <exception cref="XpingNetworkException">Strict mode is on and the upload failed.</exception>
-    public static async Task FinalizeAndShutdownAsync()
-    {
-        XpingNetworkException? runFailure = await FinalizeAndShutdownCoreAsync().ConfigureAwait(false);
-        if (runFailure is not null)
-            ExceptionDispatchInfo.Capture(runFailure).Throw();
-    }
+    public static Task FinalizeAndShutdownAsync() => Context.EndSessionAsync();
 
     /// <summary>
-    /// <see cref="FinalizeAndShutdownAsync()"/> up to failing the run: returns the strict-mode network
-    /// error instead of throwing it, so each caller can fail the run its own way.
-    /// </summary>
-    /// <returns>
-    /// The strict-mode network error the run must fail on, or <see langword="null"/> when there is none.
-    /// </returns>
-    internal static Task<XpingNetworkException?> FinalizeAndShutdownCoreAsync()
-    {
-        return Context.EndSessionAsync();
-    }
-
-    /// <summary>
-    /// Registers a process-exit safety net, once per process, that finalizes an initialized-but-not-yet-
-    /// finalized session. MSTest runs <c>[AssemblyCleanup]</c> only when the test assembly declares one,
-    /// a hook that throws never reaches the finalize call, and MSTest 3.7.x skipped the hook outright
-    /// under method-level parallelization (issue #124; fixed in 3.8, this package's minimum). In every
-    /// case an unfinalized session would silently discard every buffered execution. No-op when a
-    /// session already finalized normally, since <see cref="ShutdownAsync"/> nulls out
-    /// the context before the process exits.
+    /// Registers a process-exit safety net, once per process, that writes a session nothing finalized.
+    /// MSTest runs <c>[AssemblyCleanup]</c> only when the test assembly declares one, and a hook that
+    /// throws never reaches the finalize call; either way the run's executions would be lost. No-op when a
+    /// session already finalized normally, since <see cref="FinalizeAndShutdownAsync"/> uninstalls the
+    /// context before the process exits.
     /// </summary>
     /// <remarks>
-    /// This is a last resort, not a substitute for the cleanup hook. On vstest, <c>dotnet test</c>
-    /// terminates the test host 100 ms after the run completes (issue #126), and a network upload rarely
-    /// fits in that window. Finalization writes local history before it uploads, so the run survives on
-    /// disk; the cloud upload needs <c>VSTEST_TESTHOST_SHUTDOWN_TIMEOUT</c> raised in the environment
-    /// that runs <c>dotnet test</c>, which only the parent process reads. Microsoft.Testing.Platform runs
-    /// in the test process and lets this handler finish, so the upload goes through there.
+    /// The session is written as <c>partial</c>: nothing reported the end of the run. On vstest,
+    /// <c>dotnet test</c> terminates the test host 100 ms after the run completes (issue #126), which a
+    /// local file write fits in.
     /// </remarks>
     private static void EnsureProcessExitSafetyNetRegistered()
     {
         if (Interlocked.CompareExchange(ref _processExitHandlerRegistered, 1, 0) != 0)
             return;
 
-        AppDomain.CurrentDomain.ProcessExit += (_, _) => FinalizeOnProcessExit(FailProcess);
+        AppDomain.CurrentDomain.ProcessExit += (_, _) => FinalizeOnProcessExit();
     }
 
-    // Internal, with the process termination replaced, so the adapter's tests can drive the safety net
-    // without ending the test process.
-    internal static void FinalizeOnProcessExit(Action<XpingNetworkException> failProcess)
+    // Internal so the adapter's tests can drive the safety net.
+    internal static void FinalizeOnProcessExit()
     {
         XpingContext? context = Context.Built;
         if (context is null)
@@ -193,33 +158,23 @@ public sealed class XpingContext : XpingContextOrchestrator
             "[Xping] Process exiting with session {SessionId} still active: no [AssemblyCleanup] " +
             "finalized Xping. MSTest only runs assembly hooks declared in the test assembly itself, so " +
             "declare one that calls XpingContext.FinalizeAndShutdownAsync(), and check that yours does " +
-            "not throw before that call. Finalizing as a safety net: local history is written first " +
-            "and should survive. On vstest the cloud upload may not, because vstest terminates the test " +
-            "host 100 ms after the run: set VSTEST_TESTHOST_SHUTDOWN_TIMEOUT=5000 in the environment " +
-            "that runs `dotnet test` to give it time. Microsoft.Testing.Platform needs no setting.",
+            "not throw before that call. Writing the session as partial.",
             context.SessionId);
 
-        // FinalizeAndShutdownCoreAsync reports its own errors, but an exception out of a ProcessExit
-        // handler crashes the host with a stack dump - including one from reporting an error at this late
-        // stage.
-        XpingNetworkException? runFailure = null;
+        // An exception out of a ProcessExit handler crashes the host with a stack dump.
         try
         {
-            runFailure = FinalizeAndShutdownCoreAsync().GetAwaiter().GetResult();
+            context.FinalizeSessionAsync(TestSessionState.Partial).GetAwaiter().GetResult();
+            Context.ShutdownAsync().AsTask().GetAwaiter().GetResult();
         }
         catch (Exception ex)
         {
             Console.Error.WriteLine($"[Xping] Error finalizing Xping session during process-exit safety net: {ex}");
         }
-
-        // The run is over, so no framework is left to fail it through: a strict-mode network error
-        // terminates the process.
-        if (runFailure is not null)
-            failProcess(runFailure);
     }
 
     /// <summary>
-    /// Disposes the singleton context instance, releasing the flush lock, timer, and host,
+    /// Disposes the singleton context instance, releasing its host,
     /// then resets the context and forgets the configuration an earlier
     /// <see cref="Initialize(XpingConfiguration)"/> supplied, so <see cref="Initialize()"/> starts from scratch.
     /// Finalization is idempotent, so this is safe to call even when
@@ -229,9 +184,6 @@ public sealed class XpingContext : XpingContextOrchestrator
 
     internal XpingBaseServices ResolveBaseServices()
     {
-        return new XpingBaseServices(
-            executionTracker: Services.GetRequiredService<IExecutionTracker>(),
-            retryDetector: Services.GetRequiredService<IRetryDetector<TestContext>>(),
-            identityGenerator: Services.GetRequiredService<ITestIdentityGenerator>());
+        return new XpingBaseServices(Services.GetRequiredService<IRetryDetector<TestContext>>());
     }
 }

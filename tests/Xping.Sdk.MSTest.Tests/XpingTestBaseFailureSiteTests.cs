@@ -10,8 +10,8 @@ using System.Diagnostics.CodeAnalysis;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Xunit;
 using Assert = Xunit.Assert;
-using FailureSite = Xping.Sdk.Core.Models.Executions.FailureSite;
-using TestOutcome = Xping.Sdk.Core.Models.Executions.TestOutcome;
+using FailureSite = Xping.Session.Models.Executions.FailureSite;
+using TestOutcome = Xping.Session.Models.Executions.TestOutcome;
 
 /// <summary>
 /// Covers where a failing MSTest execution is said to have failed.
@@ -129,11 +129,11 @@ public sealed class XpingTestBaseFailureSiteTests
     }
 
     [Fact]
-    public void ResolveFailureSite_ATimeout_IsUnknownRatherThanTheFrameItWasInterruptedOn()
+    public void ResolveFailureSite_ATimeout_RecordsNoSiteRatherThanTheFrameItWasInterruptedOn()
     {
         var (site, member) = Resolve(TestOutcome.Timeout, Frame("Init"));
 
-        Assert.Equal(FailureSite.Unknown, site);
+        Assert.Null(site);
         Assert.Null(member);
     }
 
@@ -144,31 +144,31 @@ public sealed class XpingTestBaseFailureSiteTests
     [Theory]
     [InlineData(null)]
     [InlineData("")]
-    public void ResolveFailureSite_NoStackTrace_IsUnknownRatherThanTestBody(string? stackTrace)
+    public void ResolveFailureSite_NoStackTrace_RecordsNoSiteRatherThanTestBody(string? stackTrace)
     {
         var (site, member) = Resolve(TestOutcome.Failed, stackTrace);
 
-        Assert.Equal(FailureSite.Unknown, site);
+        Assert.Null(site);
         Assert.Null(member);
     }
 
     [Fact]
-    public void ResolveFailureSite_TheTestClassCouldNotBeResolved_IsUnknown()
+    public void ResolveFailureSite_TheTestClassCouldNotBeResolved_RecordsNoSite()
     {
         var (site, member) = XpingTestBase.ResolveFailureSite(
             TestOutcome.Failed, testClass: null, Frame("Init"));
 
-        Assert.Equal(FailureSite.Unknown, site);
+        Assert.Null(site);
         Assert.Null(member);
     }
 
     [Fact]
-    public void ResolveFailureSite_NoRecognisedFrame_IsUnknown()
+    public void ResolveFailureSite_NoRecognisedFrame_RecordsNoSite()
     {
         var (site, member) = Resolve(
             TestOutcome.Failed, "   at Some.Other.Helper.Explode() in /src/Helper.cs:line 3");
 
-        Assert.Equal(FailureSite.Unknown, site);
+        Assert.Null(site);
         Assert.Null(member);
     }
 

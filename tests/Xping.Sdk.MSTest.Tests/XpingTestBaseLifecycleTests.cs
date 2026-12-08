@@ -4,10 +4,12 @@
  */
 
 using System.IO.Compression;
-using System.Text.Json;
+using Microsoft.Extensions.Logging;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Xping.Sdk.Core.Configuration;
 using Xping.Sdk.Core.Exceptions;
+using Xping.Session.Models.Executions;
+using Xping.Session.Serialization;
 using Assert = Xunit.Assert;
 
 namespace Xping.Sdk.MSTest.Tests;
@@ -37,18 +39,41 @@ public sealed class XpingTestBaseLifecycleTests : IAsyncLifetime
     [Fact]
     public async Task ATestAbandonedByItsTimeoutIsStoredAsATimeoutWithItsBudget()
     {
-        JsonElement execution = await RunAsync(UnitTestOutcome.InProgress).ConfigureAwait(true);
+        TestExecution execution = await RunAsync(UnitTestOutcome.InProgress).ConfigureAwait(true);
 
-        Assert.Equal("timeout", execution.GetProperty("outcome").GetString());
-        Assert.Equal(TimeSpan.FromMilliseconds(500), TimeSpan.Parse(execution.GetProperty("timeoutBudget").GetString()!, System.Globalization.CultureInfo.InvariantCulture));
+        Assert.Equal(TestOutcome.Timeout, execution.Outcome);
+        Assert.Equal(TimeoutBudget.Declared(TimeSpan.FromMilliseconds(500)), execution.TimeoutBudget);
     }
 
     [Fact]
     public async Task APassingTestIsStoredAsPassed()
     {
-        JsonElement execution = await RunAsync(UnitTestOutcome.Passed).ConfigureAwait(true);
+        TestExecution execution = await RunAsync(UnitTestOutcome.Passed).ConfigureAwait(true);
 
-        Assert.Equal("passed", execution.GetProperty("outcome").GetString());
+        Assert.Equal(TestOutcome.Passed, execution.Outcome);
+        Assert.Equal(AttemptOrigin.Initial, execution.Attempt.Origin);
+        Assert.Null(execution.Failure);
+    }
+
+    /// <summary>
+    /// The identity a stored execution carries: the declaring name, nested types joined with
+    /// <c>+</c>; the assembly and target from the test binary's path; the source from its PDB.
+    /// </summary>
+    [Fact]
+    public async Task AStoredExecutionIsIdentifiedFromItsMethodAndItsBinary()
+    {
+        TestExecution execution = await RunAsync(UnitTestOutcome.Passed).ConfigureAwait(true);
+
+        Assert.Equal(
+            typeof(TimedTestClass).FullName + "." + nameof(TimedTestClass.TimesOut),
+            execution.Identity.FullyQualifiedName);
+        Assert.Null(execution.Identity.ConcreteClass);
+        Assert.Equal(typeof(TimedTestClass).Assembly.GetName().Name, execution.Identity.Assembly);
+        Assert.Equal(
+            Path.GetFileName(Path.GetDirectoryName(typeof(TimedTestClass).Assembly.Location)),
+            execution.Target);
+        Assert.EndsWith("XpingTestBaseLifecycleTests.cs", execution.Identity.Source?.File, StringComparison.Ordinal);
+        Assert.Null(execution.Identity.CaseId);
     }
 
     /// <summary>
@@ -58,13 +83,12 @@ public sealed class XpingTestBaseLifecycleTests : IAsyncLifetime
     [Fact]
     public async Task ATestAfterTheSdkFailedToStartRunsUntracked()
     {
-        // BatchSize 0 is invalid, and strict mode turns an invalid configuration into a failed start.
+        // An undefined log level is invalid, and strict mode turns an invalid configuration into a failed start.
         XpingContext.Initialize(new XpingConfiguration
         {
-            Mode = XpingMode.LocalOnly,
             LocalStorePath = _scratchStore,
             StrictMode = true,
-            BatchSize = 0,
+            LogLevel = (LogLevel)42,
         });
         Assert.Throws<XpingConfigurationException>(() => XpingContext.StartBaseServices());
         var test = new TimedTestClass
@@ -84,9 +108,9 @@ public sealed class XpingTestBaseLifecycleTests : IAsyncLifetime
         Assert.False(Directory.Exists(_scratchStore));
     }
 
-    private async Task<JsonElement> RunAsync(UnitTestOutcome reported)
+    private async Task<TestExecution> RunAsync(UnitTestOutcome reported)
     {
-        XpingContext.Initialize(new XpingConfiguration { Mode = XpingMode.LocalOnly, LocalStorePath = _scratchStore });
+        XpingContext.Initialize(new XpingConfiguration { LocalStorePath = _scratchStore });
 
         var test = new TimedTestClass
         {
@@ -100,8 +124,8 @@ public sealed class XpingTestBaseLifecycleTests : IAsyncLifetime
 
         string file = Assert.Single(Directory.GetFiles(_scratchStore, "*.json.gz", SearchOption.AllDirectories));
         using var gzip = new GZipStream(File.OpenRead(file), CompressionMode.Decompress);
-        using JsonDocument session = await JsonDocument.ParseAsync(gzip).ConfigureAwait(true);
-        return Assert.Single(session.RootElement.GetProperty("executions").EnumerateArray()).Clone();
+        using var reader = new StreamReader(gzip);
+        return Assert.Single(SessionDocument.Read(await reader.ReadToEndAsync().ConfigureAwait(true)).Session.Executions);
     }
 
     [System.Diagnostics.CodeAnalysis.SuppressMessage(

@@ -4,9 +4,11 @@
  */
 
 using System.IO.Compression;
-using System.Text.Json;
 using Xping.Sdk.Core.Configuration;
 using Xping.Sdk.XUnit.V3.Probe;
+using Xping.Session.Models;
+using Xping.Session.Models.Executions;
+using Xping.Session.Serialization;
 using Xunit.Runner.Common;
 using Xunit.Sdk;
 using Xunit.v3;
@@ -18,8 +20,8 @@ namespace Xping.Sdk.XUnit.V3.Tests;
 /// as its framework, as a runner does, and reads back the session it stored.
 /// </summary>
 /// <remarks>
-/// The session goes to a store of its own, in local-only mode: CI sets <c>XPING_APIKEY</c> for the
-/// whole job, which would otherwise make this run upload its deliberately failing tests to Xping Cloud.
+/// The session goes to a store of its own, so the deliberately failing tests never reach the
+/// repository's own history.
 /// </remarks>
 internal sealed class ProbeRun : IDisposable
 {
@@ -33,13 +35,13 @@ internal sealed class ProbeRun : IDisposable
     public List<IMessageSinkMessage> Messages { get; } = [];
 
     /// <summary>Gets the session the run stored.</summary>
-    public JsonElement Session { get; private set; }
+    public TestSession Session { get; private set; } = null!;
 
     /// <summary>Gets how many sessions the run stored.</summary>
     public int SessionCount { get; private set; }
 
     /// <summary>Gets the stored executions, by test display name.</summary>
-    public Dictionary<string, JsonElement> Executions { get; } = new(StringComparer.Ordinal);
+    public Dictionary<string, TestExecution> Executions { get; } = new(StringComparer.Ordinal);
 
     /// <summary>
     /// Runs the probe's tests that pass <paramref name="filter"/>, after discovering all of them.
@@ -64,7 +66,7 @@ internal sealed class ProbeRun : IDisposable
         var run = new ProbeRun();
 
         await XpingContext.ShutdownAsync().ConfigureAwait(true);
-        XpingContext.Initialize(new XpingConfiguration { Mode = XpingMode.LocalOnly, LocalStorePath = run._store });
+        XpingContext.Initialize(new XpingConfiguration { LocalStorePath = run._store });
         RetryTests.Reset();
 
         createFramework ??= () => new XpingTestFramework();
@@ -96,18 +98,14 @@ internal sealed class ProbeRun : IDisposable
             return run;
 
         run.Session = ReadSession(run._store);
-        foreach (JsonElement execution in run.Session.GetProperty("executions").EnumerateArray())
-            run.Executions[execution.GetProperty("testName").GetString()!] = execution;
+        foreach (TestExecution execution in run.Session.Executions)
+            run.Executions[execution.Identity.DisplayName ?? execution.Identity.FullyQualifiedName] = execution;
 
         return run;
     }
 
     /// <summary>Gets the stored execution of the probe test with this display name, without its namespace.</summary>
-    public JsonElement Execution(string displayName) => Executions[$"{typeof(OutcomeTests).Namespace}.{displayName}"];
-
-    /// <summary>Gets the probe assembly's statistics.</summary>
-    public JsonElement AssemblyStatistics =>
-        Session.GetProperty("statisticsByAssembly").GetProperty(typeof(OutcomeTests).Assembly.GetName().Name!);
+    public TestExecution Execution(string displayName) => Executions[$"{typeof(OutcomeTests).Namespace}.{displayName}"];
 
     public void Dispose()
     {
@@ -115,13 +113,15 @@ internal sealed class ProbeRun : IDisposable
             Directory.Delete(_store, recursive: true);
     }
 
-    private static JsonElement ReadSession(string store)
+    private static TestSession ReadSession(string store)
     {
         string session = Assert.Single(SessionFiles(store));
 
         using var gzip = new GZipStream(File.OpenRead(session), CompressionMode.Decompress);
-        using JsonDocument document = JsonDocument.Parse(gzip);
-        return document.RootElement.Clone();
+        using var reader = new StreamReader(gzip);
+        SessionReadResult read = SessionDocument.Read(reader.ReadToEnd());
+        Assert.True(read.IsLossless);
+        return read.Session;
     }
 
     private static string[] SessionFiles(string store)

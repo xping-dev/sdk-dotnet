@@ -8,16 +8,16 @@ using System.Diagnostics;
 using System.Reflection;
 using NUnit.Framework;
 using NUnit.Framework.Interfaces;
-using Xping.Sdk.Core.Attributes;
 using Xping.Sdk.Core.Exceptions;
-using Xping.Sdk.Core.Models.Builders;
-using Xping.Sdk.Core.Models.Executions;
 using Xping.Sdk.Core.Services.Diagnostics;
+using Xping.Sdk.Core.Services.Retry;
+using Xping.Sdk.Core.Services.Sessions;
+using Xping.Session.Models.Executions;
 
 // Both namespaces declare a FailureSite. The alias makes the unqualified name mean Xping's, which is
 // the one the rest of this file records; NUnit's own is spelled out where it is used. Adopting the
 // same word deliberately — it is NUnit's vocabulary, and the report reuses it.
-using FailureSite = Xping.Sdk.Core.Models.Executions.FailureSite;
+using FailureSite = Xping.Session.Models.Executions.FailureSite;
 using NUnitSite = global::NUnit.Framework.Interfaces.FailureSite;
 
 namespace Xping.Sdk.NUnit;
@@ -122,12 +122,10 @@ public sealed class XpingTrackAttribute : Attribute, ITestAction
 
         try
         {
-            // Mark the test in flight so the tests it overlaps with can be measured. Reported under
-            // the same worker key AfterTest uses, so the start and end pair up. No per-test state is
-            // needed here: the tracker keys in-flight tests by worker, so applying [XpingTrack] at
-            // several scopes at once (which invokes BeforeTest once per attribute instance) cannot
-            // inflate the count.
-            _services.ExecutionTracker.RecordTestStart(TestContext.CurrentContext.WorkerId);
+            // Before the body runs, so the store is found before a test can change the process state
+            // it is found from.
+            if (BinaryOf(test) is { } binary)
+                XpingContext.SetTestBinary(binary);
         }
         catch
         {
@@ -173,132 +171,75 @@ public sealed class XpingTrackAttribute : Attribute, ITestAction
             var elapsedTicks = endTimestamp - startTimestamp;
             var duration = TimeSpan.FromTicks(elapsedTicks * TimeSpan.TicksPerSecond / Stopwatch.Frequency);
 
-            // Extract WorkerId from NUnit context (available for parallel execution)
-            var workerId = TestContext.CurrentContext.WorkerId;
-            var fixtureName = test.TypeInfo?.FullName ?? test.ClassName;
-
-            var execution = CreateTestExecution(_services, test, startTime, endTime, duration, workerId, fixtureName);
-            XpingContext.RecordTest(execution);
+            if (BinaryOf(test) is { } binary)
+                XpingContext.RecordTest(CreateTestExecution(_services, test, binary, startTime, duration));
         }
         catch
         {
             // Swallow exceptions to avoid interfering with test execution
         }
-        finally
-        {
-            try
-            {
-                // Release the in-flight slot even when recording failed, so later tests are not
-                // reported as having run concurrently with this one. Runs after the record above was
-                // built, so this test still counts itself.
-                _services.ExecutionTracker.RecordTestEnd(TestContext.CurrentContext.WorkerId);
-            }
-            catch
-            {
-                // Swallow exceptions to avoid interfering with test execution
-            }
-        }
     }
 
-    private static TestExecution CreateTestExecution(
+    /// <summary>
+    /// The test binary: NUnit's assembly suite names the assembly's path, and the assembly comes from the
+    /// fixture, before the base class a fixture may inherit its tests from.
+    /// </summary>
+    private static TestBinary? BinaryOf(ITest test)
+    {
+        Assembly? assembly = test.TypeInfo?.Assembly
+            ?? test.Method?.MethodInfo?.ReflectedType?.Assembly
+            ?? test.Method?.MethodInfo?.DeclaringType?.Assembly;
+
+        if (assembly is null)
+            return null;
+
+        ITest? suite = test;
+        while (suite != null && !string.Equals(suite.TestType, "Assembly", StringComparison.Ordinal))
+            suite = suite.Parent;
+
+        string? path = suite?.FullName is { } name && Path.IsPathRooted(name) ? name : null;
+        return TestBinary.Of(assembly, path);
+    }
+
+    // Internal so the adapter's tests can build an execution from a test NUnit built, without a run.
+    internal static TestExecution CreateTestExecution(
         XpingAttributeServices services,
         ITest test,
+        TestBinary binary,
         DateTime startTime,
-        DateTime endTime,
-        TimeSpan duration,
-        string? workerId,
-        string? fixtureName)
+        TimeSpan duration)
     {
         var result = TestContext.CurrentContext.Result;
 
         // Resolved before the outcome: NUnit reports a timeout as an ordinary failure whose message
         // carries the only marker, and that marker is only trustworthy on a test that declared a
         // budget in the first place. See MapOutcome.
-        (TimeSpan? timeoutBudget, TimeoutBudgetSource? timeoutBudgetSource) = ResolveTimeoutBudget(test);
-        var outcome = MapOutcome(result.Outcome, result.Message, timeoutBudgetSource != null);
+        TimeoutBudget? timeoutBudget = ResolveTimeoutBudget(test);
+        TestOutcome outcome = MapOutcome(result.Outcome, result.Message, timeoutBudget != null);
 
-        // Generate stable test identity
-        var fullyQualifiedName = test.FullName;
-
-        // Exhaust NUnit's model before giving up: TypeInfo is null for some synthetic and
-        // parameterized wrappers, and an empty name here would make TestIdentityGenerator throw,
-        // which AfterTest's catch-all would swallow - dropping the execution entirely. The assembly
-        // also names the Cloud project when none is pinned, so a miss costs more than a label.
-        // ReflectedType before DeclaringType so a fixture inherited from a base class in another
-        // assembly is attributed to the test project, not to the base.
-        var assemblyName = test.TypeInfo?.Assembly.GetName().Name
-            ?? test.Method?.MethodInfo?.ReflectedType?.Assembly.GetName().Name
-            ?? test.Method?.MethodInfo?.DeclaringType?.Assembly.GetName().Name
-            ?? string.Empty;
-
-        // Extract test case arguments if parameterized
-        object[]? parameters = null;
-        if (test.Properties.ContainsKey("Arguments"))
-        {
-            var args = test.Properties["Arguments"];
-            if (args.Count > 0 && args[0] is object[] argsArray)
-            {
-                parameters = argsArray;
-            }
-        }
-
-        var displayName = test.Name;
-
-        // Read the pinned fingerprint from [XpingFingerprint] if present on the test method
-        MethodInfo? testMethod = test.Method?.MethodInfo;
-        string? pinnedFingerprint = ReadPinnedFingerprint(testMethod);
-
-        // NUnit's test model carries no source information of its own, so the declaration site comes
-        // from the assembly's PDB, keyed by the MethodInfo already resolved above.
-        (string? sourceFile, int? sourceLineNumber) = SourceLocationLookup.Of(testMethod);
-
-        TestIdentity identity = services.IdentityGenerator.Generate(
-            fullyQualifiedName,
-            assemblyName,
-            parameters,
-            displayName,
-            sourceFile,
-            sourceLineNumber,
-            testFingerprint: pinnedFingerprint);
-
-        var errorMessage = result.Message ?? string.Empty;
+        string? errorMessage = string.IsNullOrEmpty(result.Message) ? null : result.Message;
         string? stackTrace = string.IsNullOrWhiteSpace(result.StackTrace) ? null : result.StackTrace;
 
-        (FailureSite? failureSite, string? failureSiteMember) =
-            ResolveFailureSite(outcome, test, errorMessage, stackTrace);
+        RetryMetadata? retry = services.RetryDetector.DetectRetryMetadata(test, outcome);
 
-        // Detect retry metadata first, so the attempt number is available when claiming a position.
-        RetryMetadata? retryMetadata = services.RetryDetector.DetectRetryMetadata(test, outcome);
-
-        // Create an execution context using ExecutionTracker.
-        // Pass the attempt number so retried executions reuse the position of the first attempt.
-        var orchestrationRecord = services.ExecutionTracker.CreateExecutionContext(
-            workerId, fixtureName, retryMetadata?.AttemptNumber ?? 1);
-
-        TestMetadata metadata = ExtractMetadata(test);
-
-        TestExecution execution = new TestExecutionBuilder()
-            .WithExecutionId(Guid.NewGuid())
-            .WithIdentity(identity)
-            .WithTestName(test.Name)
-            .WithOutcome(outcome)
-            .WithDuration(duration)
-            .WithStartTime(startTime)
-            .WithEndTime(endTime)
-            .WithMetadata(metadata)
-            .WithException(ResolveExceptionType(outcome, result.Outcome, result.Message), errorMessage, stackTrace)
-            .WithErrorMessageHash(services.IdentityGenerator.GenerateErrorMessageHash(errorMessage))
-            .WithStackTraceHash(services.IdentityGenerator.GenerateStackTraceHash(stackTrace))
-            .WithTimeoutBudget(timeoutBudget, timeoutBudgetSource)
-            .WithFailureSite(failureSite, failureSiteMember)
-            .WithTestOrchestrationRecord(orchestrationRecord)
-            .WithRetry(retryMetadata)
-            .Build();
-
-        // Record test completion for tracking as previous test
-        services.ExecutionTracker.RecordTestCompletion(workerId, identity.TestFingerprint, test.Name, outcome);
-
-        return execution;
+        return TestExecutions.Build(new ObservedTest
+        {
+            Binary = binary,
+            RunClass = test.ClassName ?? test.TypeInfo?.FullName ?? string.Empty,
+            MethodName = test.MethodName ?? test.Name,
+            Method = test.Method?.MethodInfo,
+            Arguments = test.Arguments is { Length: > 0 } arguments ? arguments : null,
+            DisplayName = test.Name,
+            Outcome = outcome,
+            StartedAt = startTime,
+            Duration = duration,
+            TimeoutBudget = timeoutBudget,
+            Retry = retry,
+            ExceptionType = ResolveExceptionType(outcome, result.Outcome, result.Message),
+            Message = errorMessage,
+            StackTrace = stackTrace,
+            FailureSite = ResolveFailureSite(outcome, test, errorMessage, stackTrace).Site,
+        });
     }
 
     /// <summary>
@@ -338,13 +279,13 @@ public sealed class XpingTrackAttribute : Attribute, ITestAction
         // member on no evidence.
         if (outcome == TestOutcome.Timeout)
         {
-            return (FailureSite.Unknown, null);
+            return (null, null);
         }
 
         IReadOnlyDictionary<string, FailureSite> members = LifecycleMembersOf(test);
         if (members.Count == 0)
         {
-            return (FailureSite.Unknown, null);
+            return (null, null);
         }
 
         var candidates = new List<string>(members.Keys);
@@ -362,7 +303,7 @@ public sealed class XpingTrackAttribute : Attribute, ITestAction
         string? frame = StackFrameLookup.FirstMatch(body, candidates);
         if (frame == null)
         {
-            return (FailureSite.Unknown, null);
+            return (null, null);
         }
 
         FailureSite site = members[frame];
@@ -693,13 +634,13 @@ public sealed class XpingTrackAttribute : Attribute, ITestAction
     /// Reads the timeout the test declared through <c>[Timeout]</c> or <c>[CancelAfter]</c>.
     /// </summary>
     /// <param name="test">The test that ran.</param>
-    /// <returns>The declared budget and its source, or two nulls when the test declared none.</returns>
+    /// <returns>The declared budget, or <see langword="null"/> when the test declared none.</returns>
     /// <remarks>
     /// Both attributes write the same <c>Timeout</c> property, in milliseconds, so one lookup covers
     /// them. The property is also inherited from the fixture and assembly levels by NUnit itself, so
     /// a suite-wide default is picked up without extra work here.
     /// </remarks>
-    private static (TimeSpan? Budget, TimeoutBudgetSource? Source) ResolveTimeoutBudget(ITest test)
+    private static TimeoutBudget? ResolveTimeoutBudget(ITest test)
     {
         // The literal rather than NUnit.Framework.Internal.PropertyNames.Timeout: that class lives in
         // an internal namespace, and the adapter compiles against NUnit 3 while also running against
@@ -708,91 +649,13 @@ public sealed class XpingTrackAttribute : Attribute, ITestAction
         const string timeoutPropertyName = "Timeout";
 
         if (!test.Properties.ContainsKey(timeoutPropertyName))
-            return (null, null);
+            return null;
 
         object? value = test.Properties.Get(timeoutPropertyName);
 
         if (value is not int milliseconds || milliseconds <= 0)
-            return (null, null);
-
-        return (TimeSpan.FromMilliseconds(milliseconds), TimeoutBudgetSource.Declared);
-    }
-
-    private static TestMetadata ExtractMetadata(ITest test)
-    {
-        TestMetadataBuilder builder = new();
-
-        // Add common tags
-        builder.AddTag("framework:NUnit");
-        builder.AddTag(test.IsSuite ? "type:suite" : "type:test");
-
-        // Add a fixture type name if available
-        if (test.TypeInfo != null)
-        {
-            builder.AddCustomAttribute("FixtureType", test.TypeInfo.FullName);
-        }
-
-        // Extract categories
-        if (test.Properties.ContainsKey("Category"))
-        {
-            var categoryValues = test.Properties["Category"];
-            foreach (var category in categoryValues)
-            {
-                if (category != null)
-                {
-                    builder.AddCategory(category.ToString()!);
-                }
-            }
-        }
-
-        // Extract description
-        if (test.Properties.ContainsKey("Description"))
-        {
-            var descriptions = test.Properties["Description"];
-            if (descriptions.Count > 0 && descriptions[0] != null)
-            {
-                builder.WithDescription(descriptions[0].ToString());
-            }
-        }
-
-        // Extract author
-        if (test.Properties.ContainsKey("Author"))
-        {
-            var authors = test.Properties["Author"];
-            foreach (var author in authors)
-            {
-                if (author != null)
-                {
-                    builder.AddTag($"author:{author}");
-                }
-            }
-        }
-
-        // Extract test case arguments if parameterized
-        if (test.Properties.ContainsKey("Arguments"))
-        {
-            var args = test.Properties["Arguments"];
-            if (args.Count > 0 && args[0] != null)
-            {
-                builder.AddCustomAttribute("Arguments", args[0].ToString()!);
-            }
-        }
-
-        TestMetadata metadata = builder.Build();
-        return metadata;
-    }
-
-    /// <summary>
-    /// Reads the pinned fingerprint from <see cref="XpingFingerprintAttribute"/> on the test method.
-    /// Returns null when the attribute is absent (SHA256 will be computed instead).
-    /// </summary>
-    private static string? ReadPinnedFingerprint(MethodInfo? methodInfo)
-    {
-        if (methodInfo == null)
-        {
             return null;
-        }
 
-        return methodInfo.GetCustomAttribute<XpingFingerprintAttribute>(inherit: false)?.Fingerprint;
+        return TimeoutBudget.Declared(TimeSpan.FromMilliseconds(milliseconds));
     }
 }

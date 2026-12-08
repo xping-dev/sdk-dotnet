@@ -5,7 +5,6 @@
 
 using Microsoft.Extensions.Logging;
 using Moq;
-using Xping.Sdk.Core.Exceptions;
 
 namespace Xping.Sdk.Core.Tests.Orchestration;
 
@@ -24,24 +23,11 @@ public sealed class XpingContextOrchestratorEndSessionTests : IDisposable
     [Fact]
     public async Task FinalizeSucceeds_ShutsDownWithoutReportingAnything()
     {
-        var runFailure = await EndSessionAsync(finalize: () => Task.CompletedTask);
+        await EndSessionAsync(finalize: () => Task.CompletedTask);
 
-        Assert.Null(runFailure);
         Assert.Equal(1, _shutdownCalls);
         _logger.VerifyNoOtherCalls();
         Assert.Empty(_shutdownErrors.ToString());
-    }
-
-    [Fact]
-    public async Task FinalizeThrowsNetworkError_ShutsDownThenReturnsIt()
-    {
-        var error = new XpingNetworkException("upload refused");
-
-        var runFailure = await EndSessionAsync(finalize: () => Task.FromException(error));
-
-        Assert.Same(error, runFailure);
-        Assert.Equal(1, _shutdownCalls);
-        _logger.VerifyNoOtherCalls();
     }
 
     [Fact]
@@ -49,7 +35,7 @@ public sealed class XpingContextOrchestratorEndSessionTests : IDisposable
     {
         var error = new InvalidOperationException("finalize broke");
 
-        var runFailure = await EndSessionAsync(finalize: () => Task.FromException(error));
+        await EndSessionAsync(finalize: () => Task.FromException(error));
 
         _logger.Verify(
             l => l.Log(
@@ -59,21 +45,19 @@ public sealed class XpingContextOrchestratorEndSessionTests : IDisposable
                 error,
                 It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
             Times.Once);
-        Assert.Null(runFailure);
         Assert.Equal(1, _shutdownCalls);
     }
 
     [Fact]
     public async Task FinalizeThrowsOtherError_WithoutLogger_StillShutsDown()
     {
-        var runFailure = await XpingContextOrchestrator.EndSessionAsync(
+        await XpingContextOrchestrator.EndSessionAsync(
             () => Task.FromException(new InvalidOperationException("finalize broke")),
             Shutdown,
             logger: null,
             _shutdownErrors);
 
         Assert.Equal(1, _shutdownCalls);
-        Assert.Null(runFailure);
     }
 
     [Fact]
@@ -90,7 +74,7 @@ public sealed class XpingContextOrchestratorEndSessionTests : IDisposable
         Assert.Contains(nameof(ObjectDisposedException), _shutdownErrors.ToString(), StringComparison.Ordinal);
     }
 
-    private Task<XpingNetworkException?> EndSessionAsync(Func<Task> finalize) =>
+    private Task EndSessionAsync(Func<Task> finalize) =>
         XpingContextOrchestrator.EndSessionAsync(finalize, Shutdown, _logger.Object, _shutdownErrors);
 
     private Task Shutdown()

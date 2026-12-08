@@ -10,10 +10,8 @@ using System.Reflection;
 using global::NUnit.Framework.Interfaces;
 using global::NUnit.Framework.Internal;
 using Moq;
-using Xping.Sdk.Core.Models.Executions;
-using Xping.Sdk.Core.Services.Collector;
-using Xping.Sdk.Core.Services.Identity;
 using Xping.Sdk.Core.Services.Retry;
+using Xping.Sdk.Core.Services.Sessions;
 using Xunit;
 using Assert = Xunit.Assert;
 
@@ -22,11 +20,9 @@ using Assert = Xunit.Assert;
 /// </summary>
 /// <remarks>
 /// <para>
-/// This matters more than a label. When no project is pinned, the assembly names the Xping Cloud
-/// project the execution is filed under, so resolving it wrongly files data in a project nobody
-/// meant to create, and failing to resolve it at all used to drop the execution entirely —
-/// <c>AfterTest</c> records inside a catch-all, so the exception a blank assembly once raised was
-/// swallowed in silence.
+/// This matters more than a label: the assembly is part of how a test is matched across runs, and
+/// failing to resolve it at all used to drop the execution entirely — <c>AfterTest</c> records inside
+/// a catch-all, so the exception a blank assembly once raised was swallowed in silence.
 /// </para>
 /// <para>
 /// <see cref="ITest.TypeInfo"/> is null for some synthetic and parameterized wrappers. NUnit will
@@ -51,7 +47,7 @@ public sealed class XpingTrackAttributeAssemblyNameTests
     [Fact]
     public void AnExecutionIsStillAttributedWhenTypeInfoIsMissing()
     {
-        // The regression this guards: with no fallback the assembly was empty, TestIdentityGenerator
+        // The regression this guards: with no fallback the assembly was empty, building the identity
         // threw, and AfterTest swallowed it — the test ran and was never reported.
         TestMethod test = TestFor(nameof(SampleTestMethod));
         ClearTypeInfo(test);
@@ -85,63 +81,22 @@ public sealed class XpingTrackAttributeAssemblyNameTests
     // ---------------------------------------------------------------------
 
     /// <summary>
-    /// Runs <c>CreateTestExecution</c> against a stub identity generator and returns the assembly it
-    /// was handed.
+    /// Runs the attribute's own path: the binary it resolves for the test, then the execution it builds
+    /// from it, and returns the assembly the execution names.
     /// </summary>
     private static string? CapturedAssemblyFor(ITest test)
     {
-        string? captured = null;
+        MethodInfo binaryOf = typeof(XpingTrackAttribute).GetMethod(
+            "BinaryOf", BindingFlags.NonPublic | BindingFlags.Static)!;
+        var binary = (TestBinary?)binaryOf.Invoke(null, [test]);
+        Assert.NotNull(binary);
 
-        var identityGenerator = new Mock<ITestIdentityGenerator>();
-        identityGenerator
-            .Setup(g => g.Generate(
-                It.IsAny<string>(),
-                It.IsAny<string>(),
-                It.IsAny<object[]?>(),
-                It.IsAny<string?>(),
-                It.IsAny<string?>(),
-                It.IsAny<int?>(),
-                It.IsAny<string?>()))
-            .Returns<string, string, object[]?, string?, string?, int?, string?>(
-                (_, assembly, _, _, _, _, _) =>
-                {
-                    captured = assembly;
-                    return new TestIdentity { Assembly = assembly };
-                });
-
-        var executionTracker = new Mock<IExecutionTracker>();
-        executionTracker
-            .Setup(t => t.CreateExecutionContext(It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<int>()))
-            .Returns(new TestOrchestrationRecord());
-
-        object services = Activator.CreateInstance(
-            typeof(XpingAttributeServices),
-            BindingFlags.Instance | BindingFlags.NonPublic,
-            binder: null,
-            args:
-            [
-                executionTracker.Object,
-                new Mock<IRetryDetector<ITest>>().Object,
-                identityGenerator.Object
-            ],
-            culture: null)!;
-
-        MethodInfo create = typeof(XpingTrackAttribute).GetMethod(
-            "CreateTestExecution", BindingFlags.NonPublic | BindingFlags.Static)!;
-
-        create.Invoke(
-            null,
-            [
-                services,
-                test,
-                DateTime.UtcNow,
-                DateTime.UtcNow,
-                TimeSpan.FromMilliseconds(1),
-                "worker-1",
-                typeof(XpingTrackAttributeAssemblyNameTests).FullName
-            ]);
-
-        return captured;
+        return XpingTrackAttribute.CreateTestExecution(
+            new XpingAttributeServices(new Mock<IRetryDetector<ITest>>().Object),
+            test,
+            binary,
+            DateTime.UtcNow,
+            TimeSpan.FromMilliseconds(1)).Identity.Assembly;
     }
 
     /// <summary>

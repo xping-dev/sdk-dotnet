@@ -9,13 +9,11 @@ using NUnit.Framework.Interfaces;
 using Xping.Sdk.Core;
 using Xping.Sdk.Core.Configuration;
 using Xping.Sdk.Core.Exceptions;
-using Xping.Sdk.Core.Models.Executions;
-using Xping.Sdk.Core.Services.Collector;
-using Xping.Sdk.Core.Services.Identity;
-using Xping.Sdk.Core.Services.LocalStore;
 using Xping.Sdk.Core.Services.Retry;
+using Xping.Sdk.Core.Services.Sessions;
 using Xping.Sdk.NUnit.Retry;
 using Xping.Sdk.Shared;
+using Xping.Session.Models.Executions;
 
 namespace Xping.Sdk.NUnit;
 
@@ -40,9 +38,6 @@ public sealed class XpingContext : XpingContextOrchestrator
     private XpingContext(IHost host) : base(host)
     {
     }
-
-    /// <inheritdoc/>
-    protected override string TestFramework => LocalSessionProperties.NUnitFramework;
 
     /// <summary>
     /// Initializes the Xping context with the default configuration, which loads from appsettings.json
@@ -70,10 +65,10 @@ public sealed class XpingContext : XpingContextOrchestrator
     public static void RecordTest(TestExecution execution) => Context.RecordTest(execution);
 
     /// <summary>
-    /// Flushes all pending test executions to Xping Cloud.
+    /// Names the test binary before its first test runs: the store is opened from its folder.
     /// </summary>
-    /// <returns>A task representing the asynchronous operation.</returns>
-    public static Task FlushAsync() => Context.FlushAsync();
+    /// <param name="binary">The test binary.</param>
+    internal static void SetTestBinary(TestBinary binary) => Context.UseTestBinary(binary);
 
     /// <summary>
     /// Starts the SDK, building the host on first use, and resolves the services
@@ -93,76 +88,21 @@ public sealed class XpingContext : XpingContextOrchestrator
     }
 
     /// <summary>
-    /// Finalizes the Xping session and uploads all buffered test executions.
+    /// Writes the Xping session to the local store with every test execution recorded so far.
     /// </summary>
     /// <returns>A task representing the asynchronous operation.</returns>
     public static Task FinalizeAsync() => Context.FinalizeAsync();
 
     /// <summary>
-    /// Finalizes the Xping session and shuts down the context. Call it from the
-    /// <c>[OneTimeTearDown]</c> of a <c>[SetUpFixture]</c> in your test assembly's root namespace:
-    /// uploads buffered executions, fails the run on a strict-mode network error, and always releases
-    /// the underlying host afterward.
+    /// Writes the Xping session and shuts down the context. Call it from the
+    /// <c>[OneTimeTearDown]</c> of a <c>[SetUpFixture]</c> in your test assembly's root namespace. Always
+    /// releases the underlying host afterward, and never throws.
     /// </summary>
-    /// <remarks>
-    /// <para>
-    /// NUnit reports an exception from <c>[OneTimeTearDown]</c> as a warning and still lets the run
-    /// exit zero, on vstest and on Microsoft.Testing.Platform alike, so a strict-mode network error
-    /// fails the process instead. In a vstest test host it terminates the process, after waiting
-    /// <see cref="TestHostResultFlushDelay"/> so the test results the host still holds reach
-    /// <c>dotnet test</c> and stay in its reports. On Microsoft.Testing.Platform it sets a non-zero exit
-    /// code as the process exits, after the platform has written its reports.
-    /// </para>
-    /// <para>
-    /// Every other error is logged, and this method never throws.
-    /// </para>
-    /// </remarks>
     /// <returns>A task representing the asynchronous operation.</returns>
-    public static Task FinalizeAndShutdownAsync()
-    {
-        (TimeSpan resultFlushDelay, Action<XpingNetworkException> failProcess) =
-            StrictModeFailure(CurrentRunner == LocalSessionProperties.TestingPlatformRunner);
-        return FinalizeAndShutdownAsync(resultFlushDelay, failProcess);
-    }
+    public static Task FinalizeAndShutdownAsync() => Context.EndSessionAsync();
 
     /// <summary>
-    /// How <see cref="FinalizeAndShutdownAsync()"/> fails the process on a strict-mode network error.
-    /// </summary>
-    /// <param name="onTestingPlatform">Whether the tests run on Microsoft.Testing.Platform.</param>
-    /// <returns>How long to wait first, and what fails the process.</returns>
-    internal static (TimeSpan ResultFlushDelay, Action<XpingNetworkException> FailProcess) StrictModeFailure(
-        bool onTestingPlatform) =>
-        onTestingPlatform
-            ? (TimeSpan.Zero, FailProcessOnExit)
-            : (TestHostResultFlushDelay, FailProcess);
-
-    /// <summary>
-    /// How long a strict-mode failure waits before it terminates the process. The vstest test host
-    /// sends results in batches of ten, or 1.5 s after the last batch, and results it still holds when
-    /// the process dies never reach TRX or any other report.
-    /// </summary>
-    internal static readonly TimeSpan TestHostResultFlushDelay = TimeSpan.FromSeconds(2);
-
-    /// <summary>
-    /// <see cref="FinalizeAndShutdownAsync()"/> with the wait and the process termination replaced, so
-    /// tests can reach the strict-mode path and survive it.
-    /// </summary>
-    /// <param name="resultFlushDelay">How long to wait before failing the process.</param>
-    /// <param name="failProcess">Terminates the process on a strict-mode network error.</param>
-    /// <returns>A task representing the asynchronous operation.</returns>
-    internal static async Task FinalizeAndShutdownAsync(
-        TimeSpan resultFlushDelay, Action<XpingNetworkException> failProcess)
-    {
-        XpingNetworkException? runFailure = await Context.EndSessionAsync().ConfigureAwait(false);
-        if (runFailure is null)
-            return;
-
-        await Task.Delay(resultFlushDelay).ConfigureAwait(false);
-        failProcess(runFailure);
-    }
-
-    /// <summary>
-    /// Disposes the singleton context instance, releasing the flush lock, timer, and host,
+    /// Disposes the singleton context instance, releasing its host,
     /// then resets the context and forgets the configuration an earlier
     /// <see cref="Initialize(XpingConfiguration)"/> supplied, so <see cref="Initialize()"/> starts from scratch.
     /// Finalization is idempotent, so this is safe to call even when
@@ -172,9 +112,6 @@ public sealed class XpingContext : XpingContextOrchestrator
 
     internal XpingAttributeServices ResolveAttributeServices()
     {
-        return new XpingAttributeServices(
-            executionTracker: Services.GetRequiredService<IExecutionTracker>(),
-            retryDetector: Services.GetRequiredService<IRetryDetector<ITest>>(),
-            identityGenerator: Services.GetRequiredService<ITestIdentityGenerator>());
+        return new XpingAttributeServices(Services.GetRequiredService<IRetryDetector<ITest>>());
     }
 }

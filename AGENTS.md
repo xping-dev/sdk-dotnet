@@ -5,9 +5,11 @@ infer from the code. If something here goes stale, fix it in the same change.
 
 ## What this is
 
-Xping SDK records .NET test executions (NUnit, xUnit v2 and v3, MSTest) and either keeps them in a local
-store or uploads them to Xping Cloud. The `xping` CLI that reads the local store lives in
-[xping-dev/xping](https://github.com/xping-dev/xping).
+Xping SDK records .NET test executions (NUnit, xUnit v2 and v3, MSTest) and, when the run ends,
+writes them as one session to the local store (`.xping/` at the repository root). The session
+model, its file format and the store come from the `Xping.Session` package, which the `xping` CLI
+([xping-dev/xping](https://github.com/xping-dev/xping)) reads them with. The SDK makes no network
+calls.
 
 Nothing is released yet. There is no compatibility contract: rename, reshape, or delete public
 APIs and stored formats freely. No `[Obsolete]` shims, legacy overloads, or migration code.
@@ -17,7 +19,7 @@ APIs and stored formats freely. No `[Obsolete]` shims, legacy overloads, or migr
 ```sh
 dotnet build -c Release                              # warnings are errors
 dotnet test tests/Xping.Sdk.Core.Tests -c Release    # one project; see ci.yml for the full list
-dotnet test --filter "FullyQualifiedName~Uploader"   # one area
+dotnet test --filter "FullyQualifiedName~Collector"  # one area
 dotnet format --verify-no-changes                    # style check
 ```
 
@@ -27,7 +29,7 @@ Before calling a change done: build is clean and the affected test projects pass
 
 | Path | Target | Purpose |
 |------|--------|---------|
-| `src/Xping.Sdk.Core` | netstandard2.0 | Config, collection, environment/PR detection, local store, upload |
+| `src/Xping.Sdk.Core` | netstandard2.0 | Config, collection, building and writing the session |
 | `src/Xping.Sdk.NUnit` | netstandard2.0 | `[XpingTrack]` attribute + `XpingContext` |
 | `src/Xping.Sdk.XUnit` | netstandard2.0 | xUnit v2: `XpingTestFramework` (registered via `[assembly: TestFramework]`) |
 | `src/Xping.Sdk.XUnit.V3` | netstandard2.0 | xUnit v3: `XpingTestFramework` (`[assembly: TestFramework(typeof(...))]`) |
@@ -39,27 +41,26 @@ Before calling a change done: build is clean and the affected test projects pass
 
 ## Architecture rules
 
-- **`XpingContextOrchestrator`** (Core) owns the session lifecycle: initialize → record → flush
-  → finalize. Each adapter's `XpingContext` derives from it and only maps framework events.
+- **`XpingContextOrchestrator`** (Core) owns the session lifecycle: initialize → record →
+  finalize (write the session) → shut down. Each adapter's `XpingContext` derives from it and only maps framework events.
   Framework-agnostic logic belongs in Core, not in an adapter.
 - **Never break the user's test run.** SDK failures are logged and the SDK degrades to no-op
   (`NoOp*` services). The only exception is `StrictMode`, which must fail the run visibly.
+  A session that can't be written never fails the run, strict or not.
 - **Keep the per-test hot path cheap.** `RecordTestExecution` does no I/O, no locking beyond
-  the collector, and no allocation-heavy work. Batch and defer everything else.
-- **Modes** (`XpingMode`): `Auto` resolves to `Cloud` with an API key (or strict mode), else
-  `LocalOnly`. Local history is written before upload, in every collecting mode.
+  the collector, and no allocation-heavy work. The one write happens when the session ends.
+- **Sessions are `Xping.Session`'s.** Adapters build each execution through
+  `TestExecutions.Build(ObservedTest)`; the model, identity, environment capture
+  (`EnvironmentCapture`, `RunCapture`), source lookup and store (`LocalSessionStore`) all come
+  from `Xping.Session`. Don't copy them into the SDK; change them in xping-dev/xping.
 - **Configuration**: `XPING_*` env vars win on every path, including `Initialize(config)`.
   Then `Xping__*` / `appsettings*.json` (or the passed object), then defaults. Every new option needs an env var, a default, validation in `XpingConfigurationValidator`, and
   a row in `sdk/configuration/configuration-reference.md` in [xping-dev/docs](https://github.com/xping-dev/docs).
 - **DI**: services register in `XpingServiceCollectionExtensions`. Public surface is interfaces
-  (`IXpingUploader`, `IEnvironmentDetector`, …); implementations live in `Internals/` folders
-  and are `internal sealed`.
-- **MSBuild**: Core ships `buildTransitive/Xping.Sdk.Core.targets` (stamps `Xping.ProjectPath`).
-  Samples reference the SDK as projects, so `samples/Directory.Build.targets` imports it directly.
-- **HTTP resilience** uses `Microsoft.Extensions.Http.Resilience`, not raw Polly.
-- **Serialization** goes through `IXpingSerializer` (System.Text.Json, camelCase, enums as
-  strings). Don't call `JsonSerializer` directly.
-- The product is **Xping Cloud**, never "Dashboard".
+  (`ITestExecutionCollector`, `ISessionStoreOpener`, …); implementations live in `Internals/`
+  folders and are `internal sealed`.
+- **Serialization** is `Xping.Session`'s (`SessionDocument`). The SDK never writes session JSON
+  itself.
 
 ## Code style
 
@@ -88,8 +89,8 @@ Enforced by `.editorconfig` and `Directory.Build.props` (`AnalysisMode=All`,
 - Name tests for the behavior: `Method_Scenario_Expected` or a plain sentence
   (`TheRunnersOwnSourceInformationIsUsedWhenItSuppliedAny`). Both are used.
 - Every bug fix gets a regression test that fails without the fix.
-- Test time and environment through `ITimeProvider` / `TimeProvider` and
-  `IEnvironmentVariableProvider` — no `Thread.Sleep`, no real env vars, no network. Exception:
+- Test the environment through `IEnvironmentVariableProvider` — no `Thread.Sleep`, no real env
+  vars, no network. Exception:
   a test of how the SDK reads the process environment itself (the `XPING_*` binding, or proof that
   something ignores a variable) sets the real one, in the `Sequential` collection, and clears it.
   These test projects record themselves, so a test must never point a store at a fixture
@@ -98,7 +99,7 @@ Enforced by `.editorconfig` and `Directory.Build.props` (`AnalysisMode=All`,
   real v3 pipeline over `tests/Xping.Sdk.XUnit.V3.Probe`, a class library whose tests fail on purpose.
 - The integration tests (`tests/Xping.Sdk.Integration.Tests`) build and run each sample in a child
   process, ~4 minutes. CI skips them on PRs and runs them on pushes to `main` and in `nightly.yml`.
-  A PR that changes an adapter, `buildTransitive/` targets or `samples/` runs them before merging.
+  A PR that changes an adapter or `samples/` runs them before merging.
 - Adapter behavior that depends on a test runner (vstest shutdown, MSTest cleanup, xUnit
   discovery) needs a test against that framework, not just a mock.
 

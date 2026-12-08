@@ -29,7 +29,7 @@ public static class ModuleInitializerProbe
     internal static void Initialize()
     {
         if (AppContext.GetData(StoreKey) is string store)
-            XpingContext.Initialize(new XpingConfiguration { Mode = XpingMode.LocalOnly, LocalStorePath = store });
+            XpingContext.Initialize(new XpingConfiguration { LocalStorePath = store });
     }
 }
 

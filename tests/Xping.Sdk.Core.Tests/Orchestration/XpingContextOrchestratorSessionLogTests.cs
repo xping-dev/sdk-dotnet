@@ -6,12 +6,10 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
-using Moq;
-using Xping.Sdk.Core.Models.Builders;
-using Xping.Sdk.Core.Models.Executions;
-using Xping.Sdk.Core.Services.Environment;
-using Xping.Sdk.Core.Services.Upload;
 using Xping.Sdk.Core.Tests.Helpers;
+using Xping.Session.Models;
+using Xping.Session.Models.Builders;
+using Xping.Session.Models.Executions;
 
 namespace Xping.Sdk.Core.Tests.Orchestration;
 
@@ -22,12 +20,13 @@ public sealed class XpingContextOrchestratorSessionLogTests
 {
     private sealed class Harness(IHost host) : XpingContextOrchestrator(host)
     {
-        protected override string TestFramework => "Harness";
-
         public void Record() =>
-            RecordTestExecution(new TestExecutionBuilder().WithTestName("Test").WithOutcome(TestOutcome.Passed).Build());
+            RecordTestExecution(new TestExecutionBuilder()
+                .WithIdentity(new TestIdentityBuilder().WithFullyQualifiedName("Tests.Calc.Adds").Build())
+                .WithOutcome(TestOutcome.Passed)
+                .Build());
 
-        public Task<UploadResult> FinalizeAsync() => FinalizeSessionAsync();
+        public Task<TestSession?> FinalizeAsync() => FinalizeSessionAsync();
     }
 
     private sealed class CapturingLoggerProvider : ILoggerProvider
@@ -59,11 +58,9 @@ public sealed class XpingContextOrchestratorSessionLogTests
     public async Task FinalizingASession_LogsItsSummaryOnce()
     {
         using var provider = new CapturingLoggerProvider();
-        var uploader = new Mock<IXpingUploader>();
-        var detector = new Mock<IEnvironmentDetector>();
-        ServiceHelper.SetupDefaultMocks(uploader, detector);
+        var store = new RecordingStoreOpener { StorePath = "/repo/.xping" };
         using IHost host = ServiceHelper.BuildOrchestratorHost(
-            uploader, detector, configureServices: services => services.AddSingleton<ILoggerProvider>(provider));
+            store, configureServices: services => services.AddSingleton<ILoggerProvider>(provider));
         var orchestrator = new Harness(host);
         orchestrator.Record();
 
@@ -72,9 +69,25 @@ public sealed class XpingContextOrchestratorSessionLogTests
         await orchestrator.DisposeAsync();
 
         var summary = Assert.Single(
-            provider.Messages, m => m.Message.StartsWith("Total tests recorded: 1", StringComparison.Ordinal));
-        Assert.DoesNotContain(provider.Messages, m => m.Message == "Session finalized.");
-        Assert.Contains("exec:", summary.Message, StringComparison.Ordinal);
+            provider.Messages, m => m.Message.StartsWith("Recorded 1 execution (1 passed) in ", StringComparison.Ordinal));
+        Assert.EndsWith(". Session written to /repo/.xping.", summary.Message, StringComparison.Ordinal);
         Assert.Equal(typeof(Harness).FullName!.Replace('+', '.'), summary.Category);
+    }
+
+    [Fact]
+    public async Task ASessionTheStoreRefusesIsReportedAsNotWritten()
+    {
+        using var provider = new CapturingLoggerProvider();
+        var store = new RecordingStoreOpener { WriteResult = false };
+        using IHost host = ServiceHelper.BuildOrchestratorHost(
+            store, configureServices: services => services.AddSingleton<ILoggerProvider>(provider));
+        var orchestrator = new Harness(host);
+        orchestrator.Record();
+
+        await orchestrator.FinalizeAsync();
+        await orchestrator.DisposeAsync();
+
+        Assert.Contains(provider.Messages, m => m.Message.EndsWith(
+            ". Session not written: no usable local store. Set LogLevel to Debug to see why.", StringComparison.Ordinal));
     }
 }

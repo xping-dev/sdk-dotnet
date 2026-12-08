@@ -6,7 +6,6 @@
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using Xping.Sdk.Core.Exceptions;
-using Xping.Sdk.Core.Services.Statistics;
 using Xping.Sdk.Shared;
 using Xunit.Abstractions;
 using Xunit.Sdk;
@@ -26,11 +25,6 @@ public sealed class XpingTestFramework : XunitTestFramework
 {
     private readonly Func<XpingContext, XpingExecutorServices> _resolveServices;
 
-    // Shared by the discoverer and the executor this framework creates. The runner asks for the
-    // executor before it discovers, so the executor cannot be handed a finished count — only the
-    // place where one will be.
-    private readonly TestCaseCensus _census = new();
-
     /// <summary>
     /// Initializes a new instance of the <see cref="XpingTestFramework"/> class.
     /// </summary>
@@ -44,16 +38,6 @@ public sealed class XpingTestFramework : XunitTestFramework
         : base(messageSink)
     {
         _resolveServices = resolveServices;
-    }
-
-    /// <summary>
-    /// Creates the test framework discoverer, wrapped to count what it discovers.
-    /// </summary>
-    /// <param name="assemblyInfo">The assembly to discover tests in.</param>
-    /// <returns>The test framework discoverer.</returns>
-    protected override ITestFrameworkDiscoverer CreateDiscoverer(IAssemblyInfo assemblyInfo)
-    {
-        return new XpingTestFrameworkDiscoverer(base.CreateDiscoverer(assemblyInfo), _census);
     }
 
     /// <summary>
@@ -89,11 +73,7 @@ public sealed class XpingTestFramework : XunitTestFramework
             assemblyName,
             SourceInformationProvider,
             DiagnosticMessageSink,
-            services.ExecutionTracker,
-            services.RetryDetector,
-            services.IdentityGenerator,
-            services.StatisticsAccumulator,
-            _census);
+            services.RetryDetector);
     }
 
     /// <summary>

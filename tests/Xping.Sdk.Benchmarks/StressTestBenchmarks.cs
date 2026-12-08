@@ -3,23 +3,14 @@
  * License: [MIT]
  */
 
-#pragma warning disable CA1515 // Consider making public types internal
-#pragma warning disable CA5394 // Do not use insecure randomness
-#pragma warning disable CA1001 // Types that own disposable fields should be disposable
-#pragma warning disable CA1024 // Use properties where appropriate
-#pragma warning disable IDE0055 // Fix formatting
-
-namespace Xping.Sdk.Benchmarks;
-
-using System;
-using System.Threading.Tasks;
 using BenchmarkDotNet.Attributes;
 using Microsoft.Extensions.Options;
 using Xping.Sdk.Core.Configuration;
-using Xping.Sdk.Core.Models.Builders;
-using Xping.Sdk.Core.Models.Executions;
 using Xping.Sdk.Core.Services.Collector;
 using Xping.Sdk.Core.Services.Collector.Internals;
+using Xping.Session.Models.Executions;
+
+namespace Xping.Sdk.Benchmarks;
 
 /// <summary>
 /// Stress and load testing benchmarks for sustained high-volume scenarios.
@@ -29,87 +20,42 @@ using Xping.Sdk.Core.Services.Collector.Internals;
 [ThreadingDiagnoser]
 public class StressTestBenchmarks
 {
-    private readonly Random _random = new();
+    private static readonly IOptions<XpingConfiguration> Configuration = Options.Create(new XpingConfiguration());
 
-    /// <summary>
-    /// Sustained load: 1,000 tests continuously.
-    /// Validates: No degradation over time, memory stability, consistent performance.
-    /// </summary>
-    [Benchmark]
-    public void SustainedLoad_1000Tests()
+    // Records <count> tests, every <failEvery>th failed (0: none), draining every <drainEvery>.
+    private static void Record(ITestExecutionCollector collector, string prefix, int count, int failEvery, int drainEvery = 0)
     {
-        var config = new XpingConfiguration
+        for (int i = 0; i < count; i++)
         {
-            Enabled = true,
-            ApiKey = "stress-test-key",
-            ProjectId = "stress-project",
-            BatchSize = 100
-        };
+            collector.RecordTest(BenchmarkData.Test(i, failEvery, prefix));
 
-        using ITestExecutionCollector collector = new TestExecutionCollector(Options.Create(config));
-
-        for (int i = 0; i < 1000; i++)
-        {
-            var outcome = i % 10 == 0 ? TestOutcome.Failed : TestOutcome.Passed;
-            var builder = new TestExecutionBuilder()
-                .WithTestName($"Stress Test {i}")
-                .WithOutcome(outcome)
-                .WithDuration(TimeSpan.FromMilliseconds(_random.Next(10, 200)))
-                .WithStartTime(DateTime.UtcNow.AddMilliseconds(-100))
-                .WithEndTime(DateTime.UtcNow);
-
-            if (outcome == TestOutcome.Failed)
-            {
-                builder.WithException(null, $"Test {i} failed under load", "   at Stress.Test.Method() in StressTest.cs:line 42");
-            }
-
-            collector.RecordTest(builder.Build());
-
-            // Trigger periodic drains
-            if (i % 100 == 99)
-            {
+            if (drainEvery > 0 && i % drainEvery == drainEvery - 1)
                 _ = collector.Drain();
-            }
         }
 
         _ = collector.Drain();
     }
 
     /// <summary>
-    /// High-volume load: 5,000 tests.
+    /// Sustained load: 1,000 tests continuously, every 10th failed.
+    /// Validates: No degradation over time, memory stability, consistent performance.
+    /// </summary>
+    [Benchmark]
+    public void SustainedLoad_1000Tests()
+    {
+        using ITestExecutionCollector collector = new TestExecutionCollector(Configuration);
+        Record(collector, "Sustained", 1000, failEvery: 10, drainEvery: 100);
+    }
+
+    /// <summary>
+    /// High-volume load: 5,000 tests, every 20th failed.
     /// Validates: Scalability to large test suites, memory efficiency at scale.
     /// </summary>
     [Benchmark]
     public void HighVolumeLoad_5000Tests()
     {
-        var config = new XpingConfiguration
-        {
-            Enabled = true,
-            ApiKey = "stress-test-key",
-            ProjectId = "stress-project",
-            BatchSize = 500
-        };
-
-        using ITestExecutionCollector collector = new TestExecutionCollector(Options.Create(config));
-
-        for (int i = 0; i < 5000; i++)
-        {
-            collector.RecordTest(new TestExecutionBuilder()
-                .WithTestName($"High Volume Test {i}")
-                .WithOutcome(i % 20 == 0 ? TestOutcome.Failed : TestOutcome.Passed)
-                .WithDuration(TimeSpan.FromMilliseconds(_random.Next(5, 150)))
-                .WithStartTime(DateTime.UtcNow.AddMilliseconds(-75))
-                .WithEndTime(DateTime.UtcNow)
-                .Build());
-
-            // Periodic drains
-            if (i % 500 == 499)
-            {
-                _ = collector.Drain();
-            }
-        }
-
-        _ = collector.Drain();
+        using ITestExecutionCollector collector = new TestExecutionCollector(Configuration);
+        Record(collector, "HighVolume", 5000, failEvery: 20, drainEvery: 500);
     }
 
     /// <summary>
@@ -119,90 +65,32 @@ public class StressTestBenchmarks
     [Benchmark]
     public void BurstLoad_2000Tests()
     {
-        var config = new XpingConfiguration
-        {
-            Enabled = true,
-            ApiKey = "stress-test-key",
-            ProjectId = "stress-project",
-            BatchSize = 200
-        };
-
-        using ITestExecutionCollector collector = new TestExecutionCollector(Options.Create(config));
-
-        // Rapid-fire recording (no artificial delays)
-        for (int i = 0; i < 2000; i++)
-        {
-            collector.RecordTest(new TestExecutionBuilder()
-                .WithTestName($"Burst Test {i}")
-                .WithOutcome(TestOutcome.Passed)
-                .WithDuration(TimeSpan.FromMilliseconds(_random.Next(5, 50)))
-                .WithStartTime(DateTime.UtcNow.AddMilliseconds(-25))
-                .WithEndTime(DateTime.UtcNow)
-                .Build());
-        }
-
-        _ = collector.Drain();
+        using ITestExecutionCollector collector = new TestExecutionCollector(Configuration);
+        Record(collector, "Burst", 2000, failEvery: 0);
     }
 
     /// <summary>
-    /// Mixed workload: Combination of fast and slow tests with varying complexity.
+    /// Mixed workload: fast tests, slow parameterized cases and failures.
     /// Validates: Real-world scenario handling, no bottlenecks with diverse test patterns.
     /// </summary>
     [Benchmark]
     public void MixedWorkload_1500Tests()
     {
-        var config = new XpingConfiguration
-        {
-            Enabled = true,
-            ApiKey = "stress-test-key",
-            ProjectId = "stress-project",
-            BatchSize = 150
-        };
-
-        using ITestExecutionCollector collector = new TestExecutionCollector(Options.Create(config));
+        using ITestExecutionCollector collector = new TestExecutionCollector(Configuration);
 
         for (int i = 0; i < 1500; i++)
         {
-            var isComplexTest = i % 5 == 0;
-            var outcome = i % 15 == 0 ? TestOutcome.Failed : TestOutcome.Passed;
+            bool isTheoryCase = i % 5 == 0;
+            TestOutcome outcome = i % 15 == 0 ? TestOutcome.Failed : TestOutcome.Passed;
 
-            var identity = new TestIdentityBuilder()
-                .WithTestFingerprint($"mixed-{i}")
-                .WithFullyQualifiedName($"Stress.Mixed.{(isComplexTest ? "Complex" : "Simple")}.Test{i}")
-                .WithClassName(isComplexTest ? "ComplexTestClass" : "SimpleTestClass")
-                .WithMethodName($"TestMethod{i}")
-                .Build();
+            TestIdentity identity = isTheoryCase
+                ? BenchmarkData.Identity("PricingTests", "Discounts", 64, [i, i * 2, "EUR"])
+                : BenchmarkData.Identity("SimpleTests" + (i / 25), $"Test_{i}", 10 + i % 25);
 
-            var builder = new TestExecutionBuilder()
-                .WithTestName($"Mixed Test {i}")
-                .WithOutcome(outcome)
-                .WithDuration(TimeSpan.FromMilliseconds(isComplexTest ? _random.Next(100, 500) : _random.Next(5, 50)))
-                .WithStartTime(DateTime.UtcNow.AddMilliseconds(-100))
-                .WithEndTime(DateTime.UtcNow)
-                .WithIdentity(identity);
-
-            if (isComplexTest)
-            {
-                builder.WithMetadata(new TestMetadataBuilder()
-                    .AddCategory("Integration")
-                    .AddCategory("Slow")
-                    .AddCustomAttribute("Priority", "High")
-                    .Build());
-            }
-
-            if (outcome == TestOutcome.Failed)
-            {
-                builder.WithException(null, "Complex failure scenario",
-                    @"   at Complex.Method.Call() in Complex.cs:line 123
-   at Integration.Test.Execute() in Test.cs:line 456");
-            }
-
-            collector.RecordTest(builder.Build());
+            collector.RecordTest(BenchmarkData.Execution(identity, outcome, isTheoryCase ? 100 + (i % 400) : 5 + (i % 45)));
 
             if (i % 150 == 149)
-            {
                 _ = collector.Drain();
-            }
         }
 
         _ = collector.Drain();
@@ -215,32 +103,10 @@ public class StressTestBenchmarks
     [Benchmark]
     public void MemoryStability_10Cycles_100TestsEach()
     {
-        var config = new XpingConfiguration
-        {
-            Enabled = true,
-            ApiKey = "stress-test-key",
-            ProjectId = "stress-project",
-            BatchSize = 100
-        };
-
-        // 10 cycles of 100 tests each
         for (int cycle = 0; cycle < 10; cycle++)
         {
-            using ITestExecutionCollector collector = new TestExecutionCollector(Options.Create(config));
-
-            for (int i = 0; i < 100; i++)
-            {
-                collector.RecordTest(new TestExecutionBuilder()
-                    .WithTestName($"Memory Test C{cycle} T{i}")
-                    .WithOutcome(TestOutcome.Passed)
-                    .WithDuration(TimeSpan.FromMilliseconds(_random.Next(10, 100)))
-                    .WithStartTime(DateTime.UtcNow.AddMilliseconds(-50))
-                    .WithEndTime(DateTime.UtcNow)
-                    .Build());
-            }
-
-            _ = collector.Drain();
-            // Collector disposed at end of using block
+            using ITestExecutionCollector collector = new TestExecutionCollector(Configuration);
+            Record(collector, $"Cycle{cycle}", 100, failEvery: 0);
         }
     }
 
@@ -251,27 +117,7 @@ public class StressTestBenchmarks
     [Benchmark]
     public void ContinuousPressure_3000Tests()
     {
-        var config = new XpingConfiguration
-        {
-            Enabled = true,
-            ApiKey = "stress-test-key",
-            ProjectId = "stress-project",
-            BatchSize = 300
-        };
-
-        using ITestExecutionCollector collector = new TestExecutionCollector(Options.Create(config));
-
-        for (int i = 0; i < 3000; i++)
-        {
-            collector.RecordTest(new TestExecutionBuilder()
-                .WithTestName($"Continuous Test {i}")
-                .WithOutcome(TestOutcome.Passed)
-                .WithDuration(TimeSpan.FromMilliseconds(_random.Next(10, 80)))
-                .WithStartTime(DateTime.UtcNow.AddMilliseconds(-45))
-                .WithEndTime(DateTime.UtcNow)
-                .Build());
-        }
-
-        _ = collector.Drain();
+        using ITestExecutionCollector collector = new TestExecutionCollector(Configuration);
+        Record(collector, "Continuous", 3000, failEvery: 0);
     }
 }

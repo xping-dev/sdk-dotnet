@@ -20,19 +20,9 @@
   </ItemGroup>
 
   <ItemGroup>
-    <EmbeddedResource Include="Serialization\TestData\afbba725-d460-4b9f-88c6-a39c040e85aa.json" />
-  </ItemGroup>
-
-  <ItemGroup>
     <ProjectReference Include="..\..\src\Xping.Sdk.Core\Xping.Sdk.Core.csproj" />
     <ProjectReference Include="..\..\src\Xping.Sdk.Shared\Xping.Sdk.Shared.csproj" />
     <ProjectReference Include="..\..\src\Xping.Sdk.XUnit\Xping.Sdk.XUnit.csproj" />
   </ItemGroup>
-
-  <!--
-    Stamps this test assembly with its Xping.ProjectPath, as the package does for a consumer, so the
-    orchestrator's read of the stamp is tested in-process against a real one.
-  -->
-  <Import Project="..\..\src\Xping.Sdk.Core\buildTransitive\Xping.Sdk.Core.targets" />
 
 </Project>

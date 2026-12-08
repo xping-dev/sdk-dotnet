@@ -27,24 +27,6 @@ public static class DurationFormatter
     private const long MinutesPerHour = 60L;
 
     /// <summary>
-    /// Formats the gap between the summed execution time and the wall clock as a suffix such as
-    /// <c> (+10s overhead)</c>, ready to append to a rendered wall-clock duration.
-    /// </summary>
-    /// <param name="executionMilliseconds">The summed execution time of the tests themselves.</param>
-    /// <param name="wallClockMilliseconds">The elapsed time of the whole session.</param>
-    /// <returns>
-    /// The suffix, including its leading space, or an empty string when there is no overhead to
-    /// report. Under parallel execution the tests can add up to more than the wall clock, and a
-    /// negative overhead says nothing useful — those runs get no suffix at all.
-    /// </returns>
-    public static string FormatOverhead(long executionMilliseconds, long wallClockMilliseconds)
-    {
-        long overhead = wallClockMilliseconds - executionMilliseconds;
-
-        return overhead > 0 ? " (+" + Format(overhead) + " overhead)" : string.Empty;
-    }
-
-    /// <summary>
     /// Formats a duration expressed in milliseconds for human consumption.
     /// </summary>
     /// <param name="milliseconds">The duration in milliseconds. Negative values keep their sign.</param>

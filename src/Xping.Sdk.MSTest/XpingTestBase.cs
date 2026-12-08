@@ -8,12 +8,12 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Reflection;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
-using Xping.Sdk.Core.Attributes;
 using Xping.Sdk.Core.Exceptions;
-using Xping.Sdk.Core.Models.Builders;
-using Xping.Sdk.Core.Models.Executions;
 using Xping.Sdk.Core.Services.Diagnostics;
+using Xping.Sdk.Core.Services.Retry;
+using Xping.Sdk.Core.Services.Sessions;
 using Xping.Sdk.MSTest.Retry;
+using Xping.Session.Models.Executions;
 
 namespace Xping.Sdk.MSTest;
 
@@ -32,11 +32,6 @@ public abstract class XpingTestBase
 {
     private DateTime _startTime;
     private long _startTimestamp;
-
-    // Captured in TestInitialize rather than read again in TestCleanup: for an async test method the
-    // cleanup continuation can resume on a different pool thread, which would split the test's start
-    // and end — and its ordering chain — across two worker keys.
-    private string? _workerKey;
 
     // Lifecycle members of a test class, resolved once per type. Cleanup runs for every test, and
     // walking the same class's hierarchy on each of them would put reflection in the path of the
@@ -73,24 +68,27 @@ public abstract class XpingTestBase
             Environment.FailFast($"[Xping] Strict mode configuration error: {ex.Message}", ex);
         }
 
+        if (_services is not null)
+        {
+            try
+            {
+                // Before the body runs, so the store is found before a test can change the process
+                // state it is found from.
+                XpingContext.SetTestBinary(Binary);
+            }
+            catch
+            {
+                // Swallow exceptions to avoid interfering with test execution
+            }
+        }
+
         _startTime = DateTime.UtcNow;
         _startTimestamp = Stopwatch.GetTimestamp();
-        _workerKey = Environment.CurrentManagedThreadId.ToString(CultureInfo.InvariantCulture);
-
-        if (_services is null)
-            return;
-
-        try
-        {
-            // Mark the test in flight so the tests it overlaps with can be measured. The matching end
-            // runs in XpingTestCleanup's finally block.
-            _services.ExecutionTracker.RecordTestStart(_workerKey);
-        }
-        catch
-        {
-            // Swallow exceptions to avoid interfering with test execution
-        }
     }
+
+    // The test class is this instance's own type. MSTest reports no path for the test assembly, so the
+    // binary is the assembly's own (§2: its code base on .NET Framework, else its location).
+    private TestBinary Binary => TestBinary.Of(GetType().Assembly);
 
     /// <summary>
     /// Cleans up after each test and records the test execution.
@@ -98,149 +96,59 @@ public abstract class XpingTestBase
     [TestCleanup]
     public void XpingTestCleanup()
     {
+        if (TestContext == null || _services is null)
+            return;
+
+        var elapsedTicks = Stopwatch.GetTimestamp() - _startTimestamp;
+        var duration = TimeSpan.FromTicks(elapsedTicks * TimeSpan.TicksPerSecond / Stopwatch.Frequency);
+
         try
         {
-            if (TestContext == null || _services is null)
-                return;
-
-            var endTimestamp = Stopwatch.GetTimestamp();
-            var endTime = DateTime.UtcNow;
-
-            var elapsedTicks = endTimestamp - _startTimestamp;
-            var duration = TimeSpan.FromTicks(elapsedTicks * TimeSpan.TicksPerSecond / Stopwatch.Frequency);
-
-            var workerKey = _workerKey ?? Environment.CurrentManagedThreadId.ToString(CultureInfo.InvariantCulture);
-            var className = TestContext.FullyQualifiedTestClassName ?? "Unknown";
-
-            try
-            {
-                var execution = CreateTestExecution(_services, TestContext, _startTime, endTime, duration, workerKey, className);
-                XpingContext.RecordTest(execution);
-            }
-            catch
-            {
-                // Swallow exceptions to avoid interfering with test execution
-            }
+            XpingContext.RecordTest(CreateTestExecution(_services, TestContext, GetType(), Binary, _startTime, duration));
         }
-        finally
+        catch
         {
-            if (_workerKey != null && _services != null)
-            {
-                try
-                {
-                    // Release the in-flight slot even when recording failed, so later tests are not
-                    // reported as having run concurrently with this one. Runs after the record above
-                    // was built, so this test still counts itself.
-                    _services.ExecutionTracker.RecordTestEnd(_workerKey);
-                }
-                catch
-                {
-                    // Swallow exceptions to avoid interfering with test execution
-                }
-            }
+            // Swallow exceptions to avoid interfering with test execution
         }
     }
 
     private static TestExecution CreateTestExecution(
         XpingBaseServices services,
         TestContext context,
+        Type testClass,
+        TestBinary binary,
         DateTime startTime,
-        DateTime endTime,
-        TimeSpan duration,
-        string workerKey,
-        string className)
+        TimeSpan duration)
     {
-        var outcome = MapOutcome(context.CurrentTestOutcome);
-
-        // Resolve the test class first, then the method on it, so both the assembly name and the
-        // pinned fingerprint come from actual reflection data.
-        Type? testType = FindTestClassForContext(context);
-        MethodInfo? testMethod = testType == null ? null : FindTestMethod(testType, context);
-
-        // The assembly's simple name (e.g. "MyApp.Tests") — TestContext exposes no assembly member
-        // directly, so it comes from the resolved test class. Taken from the type rather than the
-        // method so that a method lookup that misses (an overload, a source-generated wrapper) does
-        // not throw away a type that already answered the question.
-        //
-        // There is deliberately no fallback. The previous one parsed the first dot-segment of the
-        // fully qualified class name, so "Payment.Service.Tests.FooTest" yielded "Payment" — a
-        // namespace root, not an assembly. That value now names the Xping Cloud project when none
-        // is pinned, and a plausible-looking wrong name is worse than an empty one: empty is
-        // reported as unattributed, wrong is silently filed under a project nobody meant to create.
-        var assemblyName = testType?.Assembly.GetName().Name ?? string.Empty;
-
-        // Build the fully qualified test name
-        var fullyQualifiedName = $"{context.FullyQualifiedTestClassName}.{context.TestName}";
-
-        // Extract DataRow parameters if present (MSTest 3.7+)
-        object[]? parameters = ExtractDataRowParameters(context);
-
-        // Format test name with parameters to match NUnit and xUnit display format
-        var testName = FormatTestNameWithParameters(context.TestName ?? "Unknown", parameters);
-
-        // Read the pinned fingerprint from [XpingFingerprint] if present on the test method
-        string? pinnedFingerprint = testMethod?.GetCustomAttribute<XpingFingerprintAttribute>(inherit: false)?.Fingerprint;
-
-        // Read the declared timeout from the same MethodInfo, which is already resolved.
-        (TimeSpan? timeoutBudget, TimeoutBudgetSource? timeoutBudgetSource) = ResolveTimeoutBudget(testMethod);
-
-        // MSTest's TestContext carries no source information, so the declaration site comes from the
-        // assembly's PDB, keyed by the MethodInfo already resolved above. It inherits that
-        // resolution's limits: an overloaded test method matches by name alone.
-        (string? sourceFile, int? sourceLineNumber) = SourceLocationLookup.Of(testMethod);
-
-        // Generate stable test identity
-        TestIdentity identity = services.IdentityGenerator.Generate(
-            fullyQualifiedName,
-            assemblyName,
-            parameters,
-            testName,
-            sourceFile,
-            sourceLineNumber,
-            testFingerprint: pinnedFingerprint);
-
-        var errorMessage = GetErrorMessage(context) ?? string.Empty;
+        TestOutcome outcome = MapOutcome(context.CurrentTestOutcome);
+        MethodInfo? testMethod = FindTestMethod(testClass, context);
         string? stackTrace = GetStackTrace(context);
 
-        (FailureSite? failureSite, string? failureSiteMember) =
-            ResolveFailureSite(outcome, testMethod?.ReflectedType, stackTrace);
+        var observed = new ObservedTest
+        {
+            Binary = binary,
+            RunClass = context.FullyQualifiedTestClassName ?? testClass.FullName ?? testClass.Name,
+            MethodName = testMethod?.Name ?? MethodNameOf(context.TestName),
+            Method = testMethod,
+            Arguments = ExtractDataRowParameters(context),
+            DisplayName = context.TestDisplayName ?? context.TestName,
+            Outcome = outcome,
+            StartedAt = startTime,
+            Duration = duration,
+            TimeoutBudget = ResolveTimeoutBudget(testMethod),
+            ExceptionType = GetExceptionType(context),
+            Message = GetErrorMessage(context),
+            StackTrace = stackTrace,
+            FailureSite = ResolveFailureSite(outcome, testClass, stackTrace).Site,
+        };
 
-        // Detect retry metadata first so the attempt number is available when claiming a position.
         // The MSTest detector numbers attempts by counting the executions already recorded for this
-        // test identity, which is why it needs the fingerprint resolved above.
-        RetryMetadata? retryMetadata = services.RetryDetector is IMSTestRetryDetector retryDetector
-            ? retryDetector.DetectRetryMetadata(context, outcome, identity.TestFingerprint)
+        // test and case, which is why it needs the identity first.
+        RetryMetadata? retry = services.RetryDetector is IMSTestRetryDetector retryDetector
+            ? retryDetector.DetectRetryMetadata(context, outcome, TestExecutions.Identity(observed).Key)
             : services.RetryDetector.DetectRetryMetadata(context, outcome);
 
-        // Create an execution context using ExecutionTracker.
-        // Pass the attempt number so retried executions reuse the position of the first attempt.
-        var orchestrationRecord = services.ExecutionTracker.CreateExecutionContext(
-            workerKey, className, retryMetadata?.AttemptNumber ?? 1);
-
-        TestMetadata metadata = ExtractMetadata(context);
-
-        TestExecution execution = new TestExecutionBuilder()
-            .WithExecutionId(Guid.NewGuid())
-            .WithIdentity(identity)
-            .WithTestName(testName)
-            .WithOutcome(outcome)
-            .WithDuration(duration)
-            .WithStartTime(startTime)
-            .WithEndTime(endTime)
-            .WithMetadata(metadata)
-            .WithException(GetExceptionType(context), errorMessage, stackTrace)
-            .WithFailureSite(failureSite, failureSiteMember)
-            .WithErrorMessageHash(services.IdentityGenerator.GenerateErrorMessageHash(errorMessage))
-            .WithStackTraceHash(services.IdentityGenerator.GenerateStackTraceHash(stackTrace))
-            .WithTimeoutBudget(timeoutBudget, timeoutBudgetSource)
-            .WithTestOrchestrationRecord(orchestrationRecord)
-            .WithRetry(retryMetadata)
-            .Build();
-
-        // Record test completion for tracking as previous test
-        services.ExecutionTracker.RecordTestCompletion(workerKey, identity.TestFingerprint, testName, outcome);
-
-        return execution;
+        return TestExecutions.Build(observed with { Retry = retry });
     }
 
     /// <summary>
@@ -278,12 +186,12 @@ public abstract class XpingTestBase
         // where the clock ran out, not what is broken.
         if (outcome == TestOutcome.Timeout)
         {
-            return (FailureSite.Unknown, null);
+            return (null, null);
         }
 
         if (testClass == null)
         {
-            return (FailureSite.Unknown, null);
+            return (null, null);
         }
 
         IReadOnlyDictionary<string, FailureSite> members =
@@ -292,7 +200,7 @@ public abstract class XpingTestBase
         string? frame = StackFrameLookup.FirstMatch(stackTrace, new List<string>(members.Keys));
         if (frame == null)
         {
-            return (FailureSite.Unknown, null);
+            return (null, null);
         }
 
         FailureSite site = members[frame];
@@ -414,72 +322,30 @@ public abstract class XpingTestBase
     /// Reads the timeout the test declared through <c>[Timeout]</c>.
     /// </summary>
     /// <param name="testMethod">The resolved test method, or <see langword="null"/> when it could not be found.</param>
-    /// <returns>The declared budget and its source, or two nulls when the test declared none.</returns>
-    private static (TimeSpan? Budget, TimeoutBudgetSource? Source) ResolveTimeoutBudget(MethodInfo? testMethod)
+    /// <returns>The declared budget, or <see langword="null"/> when the test declared none.</returns>
+    private static TimeoutBudget? ResolveTimeoutBudget(MethodInfo? testMethod)
     {
         // inherit: true — [Timeout] on a base-class test method applies to the inherited test.
         var attribute = testMethod?.GetCustomAttribute<TimeoutAttribute>(inherit: true);
         if (attribute == null)
-            return (null, null);
+            return null;
 
         int milliseconds = attribute.Timeout;
 
         // TestTimeout.Infinite is a declaration that the test may run without limit, which is not the
         // same as declaring nothing. Recorded as such so a reader can tell the two apart.
         if (milliseconds == (int)TestTimeout.Infinite || milliseconds <= 0)
-            return (null, TimeoutBudgetSource.Infinite);
+            return TimeoutBudget.Infinite;
 
-        return (TimeSpan.FromMilliseconds(milliseconds), TimeoutBudgetSource.Declared);
+        return TimeoutBudget.Declared(TimeSpan.FromMilliseconds(milliseconds));
     }
 
-    private static TestMetadata ExtractMetadata(TestContext context)
+    // Strips a parameterized suffix: "MethodName (arg1, arg2)" → "MethodName".
+    private static string MethodNameOf(string? testName)
     {
-        TestMetadataBuilder builder = new();
-
-        builder.AddTag("framework:MSTest");
-
-        // Extract properties
-        if (context.Properties.Keys is { Count: > 0 })
-        {
-            var hasDataRow = context.Properties.Contains("DataRow");
-
-            foreach (var key in context.Properties.Keys)
-            {
-                var keyStr = key?.ToString();
-                if (string.IsNullOrEmpty(keyStr))
-                    continue;
-
-                var value = context.Properties[keyStr]?.ToString() ?? string.Empty;
-
-                if (keyStr == "TestCategory")
-                    builder.AddCategory(value);
-                else if (keyStr == "Description")
-                    builder.WithDescription(value);
-                else
-                    builder.AddCustomAttribute(keyStr!, value);
-            }
-
-            if (hasDataRow)
-            {
-                builder.AddTag("type:datatest");
-                var dataRowInfo = context.Properties["DataRow"]?.ToString();
-                if (!string.IsNullOrEmpty(dataRowInfo))
-                    builder.AddCustomAttribute("Arguments", dataRowInfo!);
-            }
-            else
-            {
-                builder.AddTag("type:test");
-            }
-        }
-        else
-        {
-            builder.AddTag("type:test");
-        }
-
-        if (context.ResultsDirectory != null)
-            builder.AddCustomAttribute("ResultsDirectory", context.ResultsDirectory);
-
-        return builder.Build();
+        string name = testName ?? string.Empty;
+        int paren = name.IndexOf('(');
+        return paren > 0 ? name.Substring(0, paren).Trim() : name;
     }
 
     private static string? GetExceptionType(TestContext context) =>
@@ -522,84 +388,13 @@ public abstract class XpingTestBase
     /// MSTest exposes DataRow parameters through TestContext.TestData (introduced in MSTest 3.7).
     /// For non-parameterized tests, TestData is a null.
     /// </remarks>
-    private static object[]? ExtractDataRowParameters(TestContext context)
+    private static object?[]? ExtractDataRowParameters(TestContext context)
     {
         try
         {
             // TestContext.TestData contains the parameters for DataRow-based tests (MSTest 3.7+)
             var testData = context.TestData;
-            return testData is { Length: > 0 } ? (object[])testData : null;
-        }
-        catch
-        {
-            return null;
-        }
-    }
-
-    private static string FormatTestNameWithParameters(string baseTestName, object[]? parameters)
-    {
-        if (parameters == null || parameters.Length == 0)
-            return baseTestName;
-
-        var formattedParams = new List<string>(parameters.Length);
-        foreach (var param in parameters)
-            formattedParams.Add(FormatParameterValue(param));
-
-        return $"{baseTestName} ({string.Join(",", formattedParams)})";
-    }
-
-    private static string FormatParameterValue(object? parameter)
-    {
-        return parameter switch
-        {
-            null => "null",
-            string str => str,
-            bool b => b ? "true" : "false",
-            byte b => b.ToString(CultureInfo.InvariantCulture),
-            sbyte sb => sb.ToString(CultureInfo.InvariantCulture),
-            short s => s.ToString(CultureInfo.InvariantCulture),
-            ushort us => us.ToString(CultureInfo.InvariantCulture),
-            int i => i.ToString(CultureInfo.InvariantCulture),
-            uint ui => ui.ToString(CultureInfo.InvariantCulture),
-            long l => l.ToString(CultureInfo.InvariantCulture),
-            ulong ul => ul.ToString(CultureInfo.InvariantCulture),
-            float f => f.ToString("G9", CultureInfo.InvariantCulture),
-            double d => d.ToString("G17", CultureInfo.InvariantCulture),
-            decimal dec => dec.ToString(CultureInfo.InvariantCulture),
-            DateTime dt => dt.ToString("yyyy-MM-ddTHH:mm:ss.fffffffZ", CultureInfo.InvariantCulture),
-            DateTimeOffset dto => dto.ToString("yyyy-MM-ddTHH:mm:ss.fffffffzzz", CultureInfo.InvariantCulture),
-            Guid g => g.ToString("D"),
-            _ => parameter.ToString() ?? "null"
-        };
-    }
-
-    /// <summary>
-    /// Locates the BCL <see cref="Type"/> for the currently running MSTest class by resolving its
-    /// fully qualified class name. Mirrors the pattern used in MSTestRetryDetector.
-    /// </summary>
-    /// <remarks>
-    /// Split out from <see cref="FindTestMethodForContext"/> so that a failed <i>method</i> lookup
-    /// no longer discards a perfectly good <i>type</i>. The type alone answers which assembly the
-    /// test belongs to, and that answer now names the Xping Cloud project when none is pinned.
-    /// </remarks>
-    private static Type? FindTestClassForContext(TestContext context)
-    {
-        try
-        {
-            var fullClassName = context.FullyQualifiedTestClassName;
-            if (string.IsNullOrEmpty(fullClassName))
-            {
-                return null;
-            }
-
-            return Type.GetType(fullClassName)
-                ?? AppDomain.CurrentDomain.GetAssemblies()
-                    .SelectMany(a =>
-                    {
-                        try { return a.GetTypes(); }
-                        catch { return Array.Empty<Type>(); }
-                    })
-                    .FirstOrDefault(t => t.FullName == fullClassName);
+            return testData is { Length: > 0 } ? testData : null;
         }
         catch
         {
@@ -615,14 +410,7 @@ public abstract class XpingTestBase
     {
         try
         {
-            var methodName = context.TestName ?? string.Empty;
-
-            // Strip parameterized suffix: "MethodName (arg1, arg2)" → "MethodName"
-            var parenIdx = methodName.IndexOf('(');
-            if (parenIdx > 0)
-            {
-                methodName = methodName.Substring(0, parenIdx).Trim();
-            }
+            var methodName = MethodNameOf(context.TestName);
 
             return type.GetMethods(
                     BindingFlags.Public | BindingFlags.NonPublic |
@@ -633,16 +421,5 @@ public abstract class XpingTestBase
         {
             return null;
         }
-    }
-
-    /// <summary>
-    /// Locates the BCL <see cref="MethodInfo"/> for the currently running MSTest method by
-    /// resolving the type via its fully qualified class name and stripping parameterized suffixes
-    /// from the test name.
-    /// </summary>
-    private static MethodInfo? FindTestMethodForContext(TestContext context)
-    {
-        Type? type = FindTestClassForContext(context);
-        return type == null ? null : FindTestMethod(type, context);
     }
 }

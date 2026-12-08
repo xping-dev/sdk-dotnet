@@ -3,9 +3,9 @@
  * License: [MIT]
  */
 
-using Xping.Sdk.Core.Models.Builders;
-using Xping.Sdk.Core.Models.Executions;
 using Xping.Sdk.Core.Services.Collector.Internals;
+using Xping.Session.Models.Builders;
+using Xping.Session.Models.Executions;
 
 namespace Xping.Sdk.Core.Tests.Services.Collector;
 
@@ -21,7 +21,7 @@ public sealed class NoOpTestExecutionCollectorTests
         // Arrange
         using var collector = new NoOpTestExecutionCollector();
         var execution = new TestExecutionBuilder()
-            .WithTestName("Test")
+            .WithIdentity(new TestIdentityBuilder().WithFullyQualifiedName("Tests.Test").Build())
             .WithOutcome(TestOutcome.Passed)
             .Build();
 
@@ -39,8 +39,8 @@ public sealed class NoOpTestExecutionCollectorTests
     {
         // Arrange
         using var collector = new NoOpTestExecutionCollector();
-        collector.RecordTest(new TestExecutionBuilder().WithTestName("T1").WithOutcome(TestOutcome.Passed).Build());
-        collector.RecordTest(new TestExecutionBuilder().WithTestName("T2").WithOutcome(TestOutcome.Failed).Build());
+        collector.RecordTest(new TestExecutionBuilder().WithIdentity(new TestIdentityBuilder().WithFullyQualifiedName("Tests.T1").Build()).WithOutcome(TestOutcome.Passed).Build());
+        collector.RecordTest(new TestExecutionBuilder().WithIdentity(new TestIdentityBuilder().WithFullyQualifiedName("Tests.T2").Build()).WithOutcome(TestOutcome.Failed).Build());
 
         // Act
         var result = collector.Drain();
@@ -58,7 +58,7 @@ public sealed class NoOpTestExecutionCollectorTests
     {
         // Arrange
         using var collector = new NoOpTestExecutionCollector();
-        collector.RecordTest(new TestExecutionBuilder().WithTestName("T1").WithOutcome(TestOutcome.Passed).Build());
+        collector.RecordTest(new TestExecutionBuilder().WithIdentity(new TestIdentityBuilder().WithFullyQualifiedName("Tests.T1").Build()).WithOutcome(TestOutcome.Passed).Build());
 
         // Act
         var stats = await collector.GetStatsAsync();
@@ -81,26 +81,6 @@ public sealed class NoOpTestExecutionCollectorTests
 
         // Act & Assert — second call must not throw
         var ex = Record.Exception(collector.Dispose);
-        Assert.Null(ex);
-    }
-
-    // ---------------------------------------------------------------------------
-    // BufferFull event
-    // ---------------------------------------------------------------------------
-
-    [Fact]
-    public void BufferFull_AddAndRemoveHandler_DoesNotThrow()
-    {
-        // Arrange
-        using var collector = new NoOpTestExecutionCollector();
-        EventHandler handler = (_, _) => { };
-
-        // Act & Assert — subscription and un-subscription must be no-ops safe
-        var ex = Record.Exception(() =>
-        {
-            collector.BufferFull += handler;
-            collector.BufferFull -= handler;
-        });
         Assert.Null(ex);
     }
 }

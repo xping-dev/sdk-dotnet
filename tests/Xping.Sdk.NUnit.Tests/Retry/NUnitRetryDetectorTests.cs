@@ -7,9 +7,9 @@ using System.Reflection;
 using NUnit.Framework;
 using NUnit.Framework.Interfaces;
 using NUnit.Framework.Internal;
-using Xping.Sdk.Core.Models.Executions;
 using Xping.Sdk.Core.Services.Retry;
 using Xping.Sdk.NUnit.Retry;
+using Xping.Session.Models.Executions;
 
 #pragma warning disable CA1812, CA1515
 

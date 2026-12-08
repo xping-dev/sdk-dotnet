@@ -68,25 +68,6 @@ public sealed class DurationFormatterTests
         Assert.Equal(expected, DurationFormatter.Format(milliseconds));
     }
 
-    [Theory]
-    [InlineData(591L, 10_600L, " (+10s overhead)")]
-    [InlineData(0L, 1L, " (+1ms overhead)")]
-    [InlineData(12_000L, 3_612_000L, " (+1h overhead)")]
-    public void FormatOverhead_WallClockExceedsExecution_ReportsTheGap(
-        long executionMs, long wallClockMs, string expected)
-    {
-        Assert.Equal(expected, DurationFormatter.FormatOverhead(executionMs, wallClockMs));
-    }
-
-    [Theory]
-    [InlineData(10_000L, 10_000L)] // no gap at all
-    [InlineData(40_000L, 12_000L)] // parallel execution: tests outrun the wall clock
-    [InlineData(0L, 0L)]
-    public void FormatOverhead_NoPositiveGap_ReportsNothing(long executionMs, long wallClockMs)
-    {
-        Assert.Equal(string.Empty, DurationFormatter.FormatOverhead(executionMs, wallClockMs));
-    }
-
     [Fact]
     public void Format_LongMinValue_DoesNotOverflow()
     {

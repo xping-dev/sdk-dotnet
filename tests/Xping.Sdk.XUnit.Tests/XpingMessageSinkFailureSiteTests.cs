@@ -3,7 +3,7 @@
  * License: [MIT]
  */
 
-using Xping.Sdk.Core.Models.Executions;
+using Xping.Session.Models.Executions;
 
 namespace Xping.Sdk.XUnit.Tests;
 
@@ -155,7 +155,7 @@ public class XpingMessageSinkFailureSiteTests
     }
 
     [Fact]
-    public void ResolveFailureSite_ATimeout_IsUnknownRatherThanTheFrameItWasInterruptedOn()
+    public void ResolveFailureSite_ATimeout_HasNoSiteRatherThanTheFrameItWasInterruptedOn()
     {
         var (site, member) = Resolve(
             TestOutcome.Timeout,
@@ -163,18 +163,18 @@ public class XpingMessageSinkFailureSiteTests
             "Test execution timed out after 500ms",
             Frame(TestClass, TestMethod));
 
-        Assert.Equal(FailureSite.Unknown, site);
+        Assert.Null(site);
         Assert.Null(member);
     }
 
     [Theory]
     [InlineData(null)]
     [InlineData("")]
-    public void ResolveFailureSite_NoStackTrace_IsUnknownRatherThanTestBody(string? stackTrace)
+    public void ResolveFailureSite_NoStackTrace_HasNoSiteRatherThanTestBody(string? stackTrace)
     {
         var (site, member) = Resolve(TestOutcome.Failed, "System.Exception", "boom", stackTrace);
 
-        Assert.Equal(FailureSite.Unknown, site);
+        Assert.Null(site);
         Assert.Null(member);
     }
 
@@ -196,13 +196,13 @@ public class XpingMessageSinkFailureSiteTests
     }
 
     [Fact]
-    public void ResolveFailureSite_NoRecognisedFrame_IsUnknown()
+    public void ResolveFailureSite_NoRecognisedFrame_HasNoSite()
     {
         var (site, member) = Resolve(
             TestOutcome.Failed, "System.Exception", "boom",
             "   at Some.Other.Helper.Explode() in /src/Helper.cs:line 3");
 
-        Assert.Equal(FailureSite.Unknown, site);
+        Assert.Null(site);
         Assert.Null(member);
     }
 

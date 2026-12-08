@@ -6,9 +6,9 @@
 using System.Collections.Concurrent;
 using System.Reflection;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
-using Xping.Sdk.Core.Models.Builders;
-using Xping.Sdk.Core.Models.Executions;
 using Xping.Sdk.Core.Services.Retry;
+using Xping.Session.Models.Builders;
+using Xping.Session.Models.Executions;
 
 namespace Xping.Sdk.MSTest.Retry;
 

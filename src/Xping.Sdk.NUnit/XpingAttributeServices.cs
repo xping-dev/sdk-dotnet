@@ -4,8 +4,6 @@
  */
 
 using NUnit.Framework.Interfaces;
-using Xping.Sdk.Core.Services.Collector;
-using Xping.Sdk.Core.Services.Identity;
 using Xping.Sdk.Core.Services.Retry;
 
 namespace Xping.Sdk.NUnit;
@@ -16,22 +14,11 @@ namespace Xping.Sdk.NUnit;
 /// </summary>
 public sealed class XpingAttributeServices
 {
-    /// <summary>Gets the execution tracker.</summary>
-    public IExecutionTracker ExecutionTracker { get; }
-
     /// <summary>Gets the NUnit-specific retry detector.</summary>
     public IRetryDetector<ITest> RetryDetector { get; }
 
-    /// <summary>Gets the test identity generator.</summary>
-    public ITestIdentityGenerator IdentityGenerator { get; }
-
-    internal XpingAttributeServices(
-        IExecutionTracker executionTracker,
-        IRetryDetector<ITest> retryDetector,
-        ITestIdentityGenerator identityGenerator)
+    internal XpingAttributeServices(IRetryDetector<ITest> retryDetector)
     {
-        ExecutionTracker = executionTracker;
         RetryDetector = retryDetector;
-        IdentityGenerator = identityGenerator;
     }
 }

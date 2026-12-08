@@ -4,10 +4,10 @@
  */
 
 using Moq;
-using Xping.Sdk.Core.Models.Executions;
 using Xping.Sdk.Core.Services.Retry;
 using Xping.Sdk.XUnit.V3.Probe;
 using Xping.Sdk.XUnit.V3.Retry;
+using Xping.Session.Models.Executions;
 using Xunit.v3;
 
 namespace Xping.Sdk.XUnit.V3.Tests.Retry;

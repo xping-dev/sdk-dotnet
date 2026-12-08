@@ -3,7 +3,7 @@
  * License: [MIT]
  */
 
-using Xping.Sdk.Core.Models.Executions;
+using Xping.Session.Models.Executions;
 
 namespace Xping.Sdk.Core.Services.Collector;
 
@@ -13,21 +13,13 @@ namespace Xping.Sdk.Core.Services.Collector;
 public interface ITestExecutionCollector : IDisposable
 {
     /// <summary>
-    /// Raised when the internal buffer reaches its configured capacity, as determined by
-    /// <see cref="Configuration.XpingConfiguration.BatchSize"/>.
-    /// Consumers can handle this event to react to buffer pressure.
-    /// </summary>
-    event EventHandler BufferFull;
-
-    /// <summary>
-    /// Records a test execution for later upload.
+    /// Records a test execution until the session is written.
     /// </summary>
     /// <param name="execution">The test execution data to record.</param>
     void RecordTest(TestExecution execution);
 
     /// <summary>
-    /// Removes and returns buffered test executions. The number of items returned is determined by
-    /// <see cref="Configuration.XpingConfiguration.BatchSize"/> or the current buffer size, whichever is smaller.
+    /// Removes and returns every buffered test execution.
     /// </summary>
     IReadOnlyList<TestExecution> Drain();
 

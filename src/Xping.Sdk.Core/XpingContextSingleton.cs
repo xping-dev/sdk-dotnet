@@ -5,11 +5,12 @@
 
 using Xping.Sdk.Core.Configuration;
 using Xping.Sdk.Core.Exceptions;
-using Xping.Sdk.Core.Models.Executions;
 using Xping.Sdk.Core.Services.Diagnostics;
-using Xping.Sdk.Core.Services.Environment;
-using Xping.Sdk.Core.Services.Environment.Internals;
+using Xping.Sdk.Core.Services.Sessions;
+using Xping.Sdk.Core.Services.Variables;
 using Xping.Sdk.Shared;
+using Xping.Session.Models;
+using Xping.Session.Models.Executions;
 
 namespace Xping.Sdk.Core;
 
@@ -196,27 +197,27 @@ internal sealed class XpingContextSingleton<TContext>
     public void RecordTest(TestExecution execution) => Instance.RecordTestExecution(execution);
 
     /// <summary>
-    /// Flushes the context's pending test executions.
+    /// Names the test binary to the context before its first test body runs. See
+    /// <see cref="XpingContextOrchestrator.UseTestBinary"/>.
     /// </summary>
-    /// <returns>A task representing the asynchronous operation.</returns>
+    /// <param name="binary">The test binary.</param>
     /// <exception cref="InvalidOperationException">The context is not initialized.</exception>
-    public Task FlushAsync() => Instance.FlushSessionAsync();
+    public void UseTestBinary(TestBinary binary) => Instance.UseTestBinary(binary);
 
     /// <summary>
-    /// Finalizes the session, if the context's host was built. Avoids building the host just to send an
-    /// empty session when <see cref="Initialize"/> was called but no test ran.
+    /// Writes the session, if the context's host was built. Avoids building the host just to find there
+    /// is nothing to write when <see cref="Initialize"/> was called but no test ran.
     /// </summary>
     /// <returns>A task representing the asynchronous operation.</returns>
-    public Task FinalizeAsync() => Built?.FinalizeSessionAsync(CancellationToken.None) ?? Task.CompletedTask;
+    public Task FinalizeAsync() =>
+        Built?.FinalizeSessionAsync(TestSessionState.Complete, CancellationToken.None) ?? Task.CompletedTask;
 
     /// <summary>
-    /// Finalizes the session and shuts the context down. See
+    /// Writes the session and shuts the context down. See
     /// <see cref="XpingContextOrchestrator.EndSessionAsync(XpingContextOrchestrator?)"/>.
     /// </summary>
-    /// <returns>
-    /// The strict-mode network error the run must fail on, or <see langword="null"/> when there is none.
-    /// </returns>
-    public Task<XpingNetworkException?> EndSessionAsync()
+    /// <returns>A task that completes when the context is shut down. Never faults.</returns>
+    public Task EndSessionAsync()
     {
         // Claimed before finalizing, so the context finalized is the one shut down, even if Initialize()
         // installs a new one in between.

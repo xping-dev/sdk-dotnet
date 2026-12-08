@@ -3,50 +3,30 @@
  * License: [MIT]
  */
 
-#pragma warning disable CA1515 // Consider making public types internal
-#pragma warning disable CA5394 // Do not use insecure randomness
-#pragma warning disable CA1001 // Types that own disposable fields should be disposable
-#pragma warning disable CA1024 // Use properties where appropriate
-#pragma warning disable IDE0055 // Fix formatting
-
-namespace Xping.Sdk.Benchmarks;
-
-using System;
-using System.Collections.Generic;
-using System.Threading.Tasks;
 using BenchmarkDotNet.Attributes;
 using Microsoft.Extensions.Options;
 using Xping.Sdk.Core.Configuration;
-using Xping.Sdk.Core.Models.Builders;
-using Xping.Sdk.Core.Models.Executions;
 using Xping.Sdk.Core.Services.Collector;
 using Xping.Sdk.Core.Services.Collector.Internals;
+using Xping.Session.Models.Builders;
+using Xping.Session.Models.Executions;
+
+namespace Xping.Sdk.Benchmarks;
 
 /// <summary>
 /// Benchmarks for adapter-specific integration patterns.
-/// Simulates how NUnit/xUnit/MSTest adapters interact with the SDK.
+/// Simulates the executions the NUnit, xUnit and MSTest adapters record.
 /// </summary>
 [MemoryDiagnoser]
 [ThreadingDiagnoser]
 public class AdapterIntegrationBenchmarks
 {
     private ITestExecutionCollector? _collector;
-    private XpingConfiguration? _config;
-    private readonly Random _random = new();
 
     [GlobalSetup]
     public void Setup()
     {
-        _config = new XpingConfiguration
-        {
-            Enabled = true,
-            ApiKey = "bench-test-key",
-            ProjectId = "bench-project",
-            BatchSize = 100,
-            FlushInterval = TimeSpan.FromSeconds(5)
-        };
-
-        _collector = new TestExecutionCollector(Options.Create(_config));
+        _collector = new TestExecutionCollector(Options.Create(new XpingConfiguration()));
     }
 
     [GlobalCleanup]
@@ -56,39 +36,23 @@ public class AdapterIntegrationBenchmarks
     }
 
     /// <summary>
-    /// NUnit pattern: Tests with categories, properties, and setup/teardown.
-    /// Validates: Metadata handling, property serialization.
+    /// NUnit pattern: tests declared on an abstract fixture and run on a derived one.
+    /// Validates: the concrete class in the identity key.
     /// </summary>
     [Benchmark]
-    public void NUnitPatternWithCategories()
+    public void NUnitPatternWithInheritedFixture()
     {
         for (int i = 0; i < 20; i++)
         {
-            var metadata = new TestMetadataBuilder()
-                .AddCategory("Integration")
-                .AddCategory("Slow")
-                .AddCustomAttribute("Framework", "NUnit")
-                .AddCustomAttribute("Author", "TeamA")
-                .Build();
-
-            var identity = new TestIdentityBuilder()
-                .WithTestFingerprint($"nunit-test-{i}")
-                .WithFullyQualifiedName($"NUnit.Tests.TestClass.TestMethod{i}")
-                .WithClassName("TestClass")
-                .WithMethodName($"TestMethod{i}")
-                .WithNamespace("NUnit.Tests")
+            TestIdentity identity = new TestIdentityBuilder()
+                .WithFullyQualifiedName($"NUnit.Tests.RepositoryContract.TestMethod{i}")
+                .WithConcreteClass(i % 2 == 0 ? "NUnit.Tests.SqlRepositoryTests" : "NUnit.Tests.InMemoryRepositoryTests")
+                .WithAssembly(BenchmarkData.Assembly)
+                .WithSource("tests/Bench.Tests/RepositoryContract.cs", 20 + i)
                 .Build();
 
             var outcome = i % 5 == 0 ? TestOutcome.Failed : TestOutcome.Passed;
-            _collector!.RecordTest(new TestExecutionBuilder()
-                .WithTestName($"NUnit Test {i}")
-                .WithOutcome(outcome)
-                .WithDuration(TimeSpan.FromMilliseconds(_random.Next(50, 200)))
-                .WithStartTime(DateTime.UtcNow.AddMilliseconds(-100))
-                .WithEndTime(DateTime.UtcNow)
-                .WithIdentity(identity)
-                .WithMetadata(metadata)
-                .Build());
+            _collector!.RecordTest(BenchmarkData.Execution(identity, outcome, 50 + (i * 7)));
         }
 
         _ = _collector!.Drain();
@@ -96,34 +60,21 @@ public class AdapterIntegrationBenchmarks
 
     /// <summary>
     /// xUnit pattern: Theory tests with data-driven parameters.
-    /// Validates: Parameterized test identity, parameter hash handling.
+    /// Validates: the case ID computed from the real arguments.
     /// </summary>
     [Benchmark]
     public void XUnitTheoryPattern()
     {
-        // Simulate 3 theory tests, each with 5 parameter sets
+        // 3 theory tests, each with 5 parameter sets
         for (int testIdx = 0; testIdx < 3; testIdx++)
         {
             for (int paramSet = 0; paramSet < 5; paramSet++)
             {
-                var identity = new TestIdentityBuilder()
-                    .WithTestFingerprint($"xunit-theory-{testIdx}-{paramSet}")
-                    .WithFullyQualifiedName($"XUnit.Tests.TheoryClass.TheoryMethod{testIdx}")
-                    .WithClassName("TheoryClass")
-                    .WithMethodName($"TheoryMethod{testIdx}")
-                    .WithNamespace("XUnit.Tests")
-                    .WithParameterHash($"param-hash-{paramSet}")
-                    .WithDisplayName($"TheoryMethod{testIdx}(param{paramSet})")
-                    .Build();
+                TestIdentity identity = BenchmarkData.Identity(
+                    "TheoryClass", $"TheoryMethod{testIdx}", 30 + testIdx * 10, [paramSet, $"param{paramSet}", paramSet * 1.5]);
 
-                _collector!.RecordTest(new TestExecutionBuilder()
-                    .WithTestName($"Theory Test {testIdx} [param{paramSet}]")
-                    .WithOutcome((testIdx + paramSet) % 7 == 0 ? TestOutcome.Failed : TestOutcome.Passed)
-                    .WithDuration(TimeSpan.FromMilliseconds(_random.Next(20, 100)))
-                    .WithStartTime(DateTime.UtcNow.AddMilliseconds(-50))
-                    .WithEndTime(DateTime.UtcNow)
-                    .WithIdentity(identity)
-                    .Build());
+                var outcome = (testIdx + paramSet) % 7 == 0 ? TestOutcome.Failed : TestOutcome.Passed;
+                _collector!.RecordTest(BenchmarkData.Execution(identity, outcome, 20 + paramSet * 15));
             }
         }
 
@@ -131,39 +82,24 @@ public class AdapterIntegrationBenchmarks
     }
 
     /// <summary>
-    /// MSTest pattern: Tests with test context, owner, and priority.
-    /// Validates: MSTest-specific metadata, test context serialization.
+    /// MSTest pattern: tests with a declared [Timeout] and a source location.
+    /// Validates: the timeout budget the adapter records.
     /// </summary>
     [Benchmark]
-    public void MSTestPatternWithContext()
+    public void MSTestPatternWithTimeout()
     {
         for (int i = 0; i < 15; i++)
         {
-            var metadata = new TestMetadataBuilder()
-                .AddCustomAttribute("Owner", "Developer1")
-                .AddCustomAttribute("Priority", (i % 3).ToString(System.Globalization.CultureInfo.InvariantCulture))
-                .AddCustomAttribute("WorkItem", $"WI-{1000 + i}")
+            TestExecution execution = new TestExecutionBuilder()
+                .WithIdentity(BenchmarkData.Identity("UnitTestClass", $"TestMethod{i}", 42 + i))
+                .WithTarget(BenchmarkData.Target)
+                .WithOutcome(i % 6 == 0 ? TestOutcome.Timeout : TestOutcome.Passed)
+                .WithStartedAt(BenchmarkData.StartedAt)
+                .WithDuration(TimeSpan.FromMilliseconds(30 + i * 8))
+                .WithTimeoutBudget(TimeoutBudget.Declared(TimeSpan.FromMilliseconds(500)))
                 .Build();
 
-            var identity = new TestIdentityBuilder()
-                .WithTestFingerprint($"mstest-test-{i}")
-                .WithFullyQualifiedName($"MSTest.Tests.UnitTestClass.TestMethod{i}")
-                .WithClassName("UnitTestClass")
-                .WithMethodName($"TestMethod{i}")
-                .WithNamespace("MSTest.Tests")
-                .WithSourceFile("UnitTestClass.cs")
-                .WithSourceLineNumber(42 + i)
-                .Build();
-
-            _collector!.RecordTest(new TestExecutionBuilder()
-                .WithTestName($"MSTest Method {i}")
-                .WithOutcome(i % 6 == 0 ? TestOutcome.Failed : TestOutcome.Passed)
-                .WithDuration(TimeSpan.FromMilliseconds(_random.Next(30, 150)))
-                .WithStartTime(DateTime.UtcNow.AddMilliseconds(-75))
-                .WithEndTime(DateTime.UtcNow)
-                .WithIdentity(identity)
-                .WithMetadata(metadata)
-                .Build());
+            _collector!.RecordTest(execution);
         }
 
         _ = _collector!.Drain();
@@ -186,13 +122,8 @@ public class AdapterIntegrationBenchmarks
             {
                 for (int i = 0; i < 10; i++)
                 {
-                    _collector!.RecordTest(new TestExecutionBuilder()
-                        .WithTestName($"Adapter {capturedId} Test {i}")
-                        .WithOutcome(TestOutcome.Passed)
-                        .WithDuration(TimeSpan.FromMilliseconds(_random.Next(10, 50)))
-                        .WithStartTime(DateTime.UtcNow.AddMilliseconds(-25))
-                        .WithEndTime(DateTime.UtcNow)
-                        .Build());
+                    _collector!.RecordTest(BenchmarkData.Execution(
+                        BenchmarkData.Identity($"Adapter{capturedId}Tests", $"Test_{i}", 10 + i), TestOutcome.Passed, 10 + i * 4));
                 }
 
                 await Task.Delay(10).ConfigureAwait(false);
@@ -204,64 +135,32 @@ public class AdapterIntegrationBenchmarks
     }
 
     /// <summary>
-    /// Retry scenario: Tests with retry metadata (flaky test detection).
-    /// Validates: Retry information serialization, flaky test patterns.
+    /// Retry scenario: tests a framework retry attribute ran again.
+    /// Validates: the attempt the adapter records for a retry.
     /// </summary>
     [Benchmark]
     public void TestsWithRetryMetadata()
     {
         for (int i = 0; i < 10; i++)
         {
-            var isFlaky = i % 3 == 0;
-            var outcome = isFlaky
-                ? (i % 2 == 0 ? TestOutcome.Passed : TestOutcome.Failed)
-                : TestOutcome.Passed;
+            bool isFlaky = i % 3 == 0;
+            int attempt = isFlaky ? (i % 3) + 1 : 1;
+            var outcome = isFlaky && i % 2 != 0 ? TestOutcome.Failed : TestOutcome.Passed;
 
             var builder = new TestExecutionBuilder()
-                .WithTestName($"Retry Test {i}")
+                .WithIdentity(BenchmarkData.Identity("RetryTests", $"Test_{i}", 10 + i))
+                .WithTarget(BenchmarkData.Target)
                 .WithOutcome(outcome)
-                .WithDuration(TimeSpan.FromMilliseconds(_random.Next(50, 150)))
-                .WithStartTime(DateTime.UtcNow.AddMilliseconds(-100))
-                .WithEndTime(DateTime.UtcNow);
+                .WithStartedAt(BenchmarkData.StartedAt)
+                .WithDuration(TimeSpan.FromMilliseconds(50 + i * 10));
 
-            if (isFlaky)
-            {
-                var retry = new RetryMetadataBuilder()
-                    .WithAttemptNumber((i % 3) + 1)
-                    .WithMaxRetries(3)
-                    .WithPassedOnRetry(i % 3 > 0)
-                    .Build();
-                builder.WithRetry(retry);
-            }
+            if (attempt > 1)
+                builder.WithAttempt(attempt, AttemptOrigin.FrameworkRetry, "RetryFact");
+
+            if (outcome == TestOutcome.Failed)
+                builder.WithException(BenchmarkData.ExceptionType, "Flaky failure", BenchmarkData.StackTrace);
 
             _collector!.RecordTest(builder.Build());
-        }
-
-        _ = _collector!.Drain();
-    }
-
-    /// <summary>
-    /// Metadata-rich scenario: Tests with extensive custom attributes.
-    /// Validates: Custom attribute serialization, metadata overhead.
-    /// </summary>
-    [Benchmark]
-    public void TestsWithExtensiveMetadata()
-    {
-        for (int i = 0; i < 20; i++)
-        {
-            var metadataBuilder = new TestMetadataBuilder()
-                .AddCustomAttribute("SessionId", Guid.NewGuid().ToString())
-                .AddCustomAttribute("MachineName", "BenchmarkMachine")
-                .AddCustomAttribute("Framework", "BenchmarkDotNet");
-
-            _collector!.RecordTest(new TestExecutionBuilder()
-                .WithTestName($"Session Test {i}")
-                .WithOutcome(TestOutcome.Passed)
-                .WithDuration(TimeSpan.FromMilliseconds(_random.Next(20, 80)))
-                .WithStartTime(DateTime.UtcNow.AddMilliseconds(-50))
-                .WithEndTime(DateTime.UtcNow)
-                .WithMetadata(metadataBuilder.Build())
-                .Build());
         }
 
         _ = _collector!.Drain();

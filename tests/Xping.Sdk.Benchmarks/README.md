@@ -34,10 +34,10 @@ Useful options, after `--`:
 
 ### Isolation
 
-Benchmarks never upload and never touch your local history. `Program.Main` clears every `XPING_*`
-variable before BenchmarkDotNet starts, and BenchmarkDotNet's child processes inherit that
-environment. The adapter benchmarks run in `LocalOnly` mode against a temporary store that is deleted
-afterwards.
+Benchmarks never touch your local history. `Program.Main` clears every `XPING_*` variable before
+BenchmarkDotNet starts (`XPING_LOCAL_STORE` among them), and BenchmarkDotNet's child processes
+inherit that environment. The benchmarks that write a session write it to a temporary
+`LocalStorePath` that is deleted afterwards.
 
 ## Read the results
 
@@ -73,39 +73,24 @@ other applications while the benchmarks run, and run a noisy benchmark twice.
 
 | Class | What it measures |
 |---|---|
+| `PerTestRecordBenchmarks` | The SDK's cost per test, as the adapters pay it: building the execution from what the framework reported, then recording it. Passing, failed and one theory case. |
 | `CollectorBenchmarks` | Recording into `TestExecutionCollector` |
-| `BatchProcessingBenchmarks` | Recording and draining at different batch sizes |
 | `ConcurrencyBenchmarks` | Recording and draining from many threads |
 | `MemoryPressureBenchmarks` | Large runs and large test payloads |
-| `UploadBenchmarks` | Serializing sessions to JSON. No benchmark makes a network call. |
 | `ConfigurationBenchmarks` | Loading and validating configuration |
-| `EnvironmentDetectionBenchmarks` | Detecting the OS, the runtime and the CI |
 | `IntegrationBenchmarks` | Building and recording tests end to end, passing, failing and with stack traces |
-| `AdapterIntegrationBenchmarks` | Recording patterns shaped like each adapter's |
+| `AdapterIntegrationBenchmarks` | Recording patterns shaped like each adapter's: inherited fixtures, theory cases, timeouts, retries |
 | `StressTestBenchmarks` | High volume and sustained load |
-| `RealNUnitAdapterBenchmarks`, `RealXUnitAdapterBenchmarks`, `RealMSTestAdapterBenchmarks` | Each adapter's `XpingContext`: building a record and calling `RecordTest`. They do not run a test framework. |
-| `LocalStoreBenchmarks` | Writing and reading a session in the local store |
-| `LocalStoreScanBenchmarks` | The store reads that `xping report` makes without `--assembly` |
-
-`LocalStoreScanBenchmarks` on Apple Silicon, 50 runs of 2,000 tests per assembly (#283):
-
-| Read | 10 assemblies (81 MB on disk) | 25 assemblies (201 MB on disk) |
-|---|---|---|
-| Choose scope, loading 200 sessions (before) | 975 ms, 2.1 GB allocated | 983 ms, 2.1 GB allocated |
-| Choose scope from file headers (after) | 0.4 ms, 0.4 MB allocated | 0.9 ms, 0.8 MB allocated |
-| `--test` lookup, one unscoped read of up to 1000 (before) | 2.5 s, 2.1 GB retained | 7.0 s, 4.3 GB retained, oldest 250 runs cut off |
-| `--test` lookup, one pass, one run held at a time (after) | 2.3 s, ~4 MB retained | 5.7 s, ~4 MB retained, every run read |
-
-"Retained" is the managed heap held while the read's sessions are alive, logged by the benchmark's
-setup for the old lookup. The new lookup holds a single run, about 1/50 of one assembly's history.
-It still deserializes every run once. What changes is how many runs it holds at once.
+| `RealNUnitAdapterBenchmarks`, `RealXUnitAdapterBenchmarks`, `RealMSTestAdapterBenchmarks` | Each adapter's `XpingContext`: building an execution and calling `RecordTest`. They do not run a test framework. |
+| `LocalStoreBenchmarks` | Building a session and writing it to the local store |
 
 ## Add a benchmark
 
 1. Put it in the class for its area, or add a class named `<Area>Benchmarks`.
 2. Add XML documentation that says what it measures.
 3. Use a realistic payload: real test names, error messages and stack traces for failing tests.
-4. Keep it local: `Mode = LocalOnly` and a temporary `LocalStorePath`, as the adapter benchmarks do.
+   `BenchmarkData` builds executions shaped like the adapters' ones.
+4. Keep it local: a temporary `LocalStorePath`, as the adapter benchmarks use.
 5. Add it to the table above.
 6. Run it on `main` and on your branch, and put both results in the PR.
 

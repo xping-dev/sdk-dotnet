@@ -5,9 +5,9 @@
 
 using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
-using Xping.Sdk.Core.Models.Builders;
-using Xping.Sdk.Core.Models.Executions;
 using Xping.Sdk.Core.Services.Retry;
+using Xping.Session.Models.Builders;
+using Xping.Session.Models.Executions;
 using Xunit.Abstractions;
 
 namespace Xping.Sdk.XUnit.Retry;

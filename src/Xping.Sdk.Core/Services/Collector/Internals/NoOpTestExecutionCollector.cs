@@ -3,7 +3,7 @@
  * License: [MIT]
  */
 
-using Xping.Sdk.Core.Models.Executions;
+using Xping.Session.Models.Executions;
 
 namespace Xping.Sdk.Core.Services.Collector.Internals;
 
@@ -14,13 +14,6 @@ namespace Xping.Sdk.Core.Services.Collector.Internals;
 /// </summary>
 internal sealed class NoOpTestExecutionCollector : ITestExecutionCollector
 {
-    /// <inheritdoc/>
-    public event EventHandler BufferFull
-    {
-        add { }
-        remove { }
-    }
-
     /// <inheritdoc/>
     public void RecordTest(TestExecution execution)
     {

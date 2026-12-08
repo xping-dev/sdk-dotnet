@@ -5,13 +5,11 @@
 
 using System.Reflection;
 using Moq;
-using Xping.Sdk.Core.Exceptions;
-using Xping.Sdk.Core.Models.Executions;
-using Xping.Sdk.Core.Services.Collector;
-using Xping.Sdk.Core.Services.Identity.Internals;
 using Xping.Sdk.Core.Services.Retry;
+using Xping.Sdk.Core.Services.Sessions;
 using Xping.Sdk.XUnit.V3.Probe;
 using Xping.Sdk.XUnit.V3.Retry;
+using Xping.Session.Models.Executions;
 using Xunit.Sdk;
 using Xunit.v3;
 
@@ -40,7 +38,7 @@ public sealed class XpingMessageSinkTests
         XpingMessageSink sink = CreateSink(inner.Object, endSession: () =>
         {
             events.Add("session ended");
-            return Task.FromResult<XpingNetworkException?>(null);
+            return Task.CompletedTask;
         });
 
         sink.OnMessage(AssemblyFinished());
@@ -49,38 +47,15 @@ public sealed class XpingMessageSinkTests
     }
 
     [Fact]
-    public void AssemblyFinished_StrictModeUploadFails_ReportsAnErrorBeforeTheAssemblyFinishesAndFailsTheRun()
+    public void AssemblyFinished_IsForwardedAlone()
     {
         var received = new List<IMessageSinkMessage>();
-        var failure = new XpingNetworkException("Xping network error in strict mode");
-        XpingNetworkException? failedWith = null;
 
-        XpingMessageSink sink = CreateSink(
-            Collecting(received),
-            endSession: () => Task.FromResult<XpingNetworkException?>(failure),
-            failRun: error => failedWith = error);
-
-        sink.OnMessage(AssemblyFinished());
-
-        Assert.Collection(
-            received,
-            m => Assert.Equal(typeof(XpingNetworkException).FullName, Assert.IsAssignableFrom<IErrorMessage>(m).ExceptionTypes[0]),
-            m => Assert.IsAssignableFrom<ITestAssemblyFinished>(m));
-        Assert.Same(failure, failedWith);
-    }
-
-    [Fact]
-    public void AssemblyFinished_SessionEndsWithoutAnError_ReportsNothingAndDoesNotFailTheRun()
-    {
-        var received = new List<IMessageSinkMessage>();
-        bool failed = false;
-
-        XpingMessageSink sink = CreateSink(Collecting(received), failRun: _ => failed = true);
+        XpingMessageSink sink = CreateSink(Collecting(received));
 
         sink.OnMessage(AssemblyFinished());
 
         Assert.IsAssignableFrom<ITestAssemblyFinished>(Assert.Single(received));
-        Assert.False(failed);
     }
 
     // ---------------------------------------------------------------------------
@@ -105,24 +80,122 @@ public sealed class XpingMessageSinkTests
         TestExecution execution = Assert.Single(recorded);
         Assert.Equal(TestOutcome.Passed, execution.Outcome);
         Assert.Equal(TimeSpan.FromMilliseconds(250), execution.Duration);
-        Assert.Equal(started.UtcDateTime, execution.StartTimeUtc);
-        Assert.Equal(started.AddSeconds(1).UtcDateTime, execution.EndTimeUtc);
+        Assert.Equal(started.UtcDateTime, execution.StartedAt);
     }
 
     [Fact]
-    public void AnExplicitTestTheRunLeftOut_IsNotRecordedAndReleasesItsSlot()
+    public void ARecordedTest_IsNamedByItsDeclaringMethodAndTakesItsAssemblyAndTargetFromTheBinary()
     {
         var recorded = new List<TestExecution>();
-        var tracker = new Mock<IExecutionTracker>();
+        IXunitTestCase testCase = TestCase("case", nameof(OutcomeTests.Passes));
+        XpingMessageSink sink = CreateSink(Collecting([]), [testCase], record: recorded.Add);
+
+        sink.OnMessage(Starting("test", "case", "Probe.OutcomeTests.Passes", DateTimeOffset.UtcNow));
+        sink.OnMessage(Mock.Of<ITestPassed>(m => m.TestUniqueID == "test" && m.Output == string.Empty));
+
+        TestExecution execution = Assert.Single(recorded);
+        Assert.Equal(typeof(OutcomeTests).FullName + "." + nameof(OutcomeTests.Passes), execution.Identity.FullyQualifiedName);
+        Assert.Null(execution.Identity.ConcreteClass);
+        Assert.Equal("Probe", execution.Identity.Assembly);
+        Assert.Equal("net8.0", execution.Target);
+        Assert.Equal(AttemptOrigin.Initial, execution.Attempt.Origin);
+        Assert.Null(execution.Failure);
+    }
+
+    [Fact]
+    public void ATheoryRow_GetsACaseIdFromItsArguments()
+    {
+        var recorded = new List<TestExecution>();
+        IXunitTestCase one = TestCase("one", nameof(OutcomeTests.Theory), [1]);
+        IXunitTestCase two = TestCase("two", nameof(OutcomeTests.Theory), [2]);
+        XpingMessageSink sink = CreateSink(Collecting([]), [one, two], record: recorded.Add);
+
+        foreach (string id in new[] { "one", "two" })
+        {
+            sink.OnMessage(Starting(id, id, $"Probe.OutcomeTests.Theory(value: {id})", DateTimeOffset.UtcNow));
+            sink.OnMessage(Mock.Of<ITestPassed>(m => m.TestUniqueID == id && m.Output == string.Empty));
+        }
+
+        Assert.Equal(2, recorded.Count);
+        Assert.All(recorded, e => Assert.Equal(CaseIdSource.Producer, e.Identity.CaseIdSource));
+        Assert.NotEqual(recorded[0].Identity.Key, recorded[1].Identity.Key);
+    }
+
+    /// <summary>
+    /// A row xUnit did not pre-enumerate carries no arguments. Its case is then the display name's,
+    /// labelled as such, never passed off as the producer's (Spec 061 §4).
+    /// </summary>
+    [Fact]
+    public void ATheoryRowWithoutArguments_GetsItsCaseFromTheDisplayName()
+    {
+        var recorded = new List<TestExecution>();
+        IXunitTestCase theory = TestCase("theory", nameof(OutcomeTests.Theory));
+        XpingMessageSink sink = CreateSink(Collecting([]), [theory], record: recorded.Add);
+
+        foreach ((string id, string value) in new[] { ("one", "1"), ("two", "2") })
+        {
+            sink.OnMessage(Starting(id, "theory", $"Probe.OutcomeTests.Theory(value: {value})", DateTimeOffset.UtcNow));
+            sink.OnMessage(Mock.Of<ITestPassed>(m => m.TestUniqueID == id && m.Output == string.Empty));
+        }
+
+        Assert.Equal(2, recorded.Count);
+        Assert.All(recorded, e => Assert.Equal(CaseIdSource.DisplayName, e.Identity.CaseIdSource));
+        Assert.NotEqual(recorded[0].Identity.Key, recorded[1].Identity.Key);
+    }
+
+    [Fact]
+    public void APinnedFingerprint_IsRecorded()
+    {
+        var recorded = new List<TestExecution>();
+        IXunitTestCase testCase = TestCase("case", nameof(OutcomeTests.HasAPinnedFingerprint));
+        XpingMessageSink sink = CreateSink(Collecting([]), [testCase], record: recorded.Add);
+
+        sink.OnMessage(Starting("test", "case", "Probe.OutcomeTests.HasAPinnedFingerprint", DateTimeOffset.UtcNow));
+        sink.OnMessage(Mock.Of<ITestPassed>(m => m.TestUniqueID == "test" && m.Output == string.Empty));
+
+        Assert.Equal("pinned-fingerprint", Assert.Single(recorded).Identity.Fingerprint);
+    }
+
+    [Fact]
+    public void ADeclaredTimeout_IsRecordedAsTheBudget()
+    {
+        var recorded = new List<TestExecution>();
+        IXunitTestCase testCase = TestCase("case", nameof(OutcomeTests.TimesOut), timeout: 200);
+        XpingMessageSink sink = CreateSink(Collecting([]), [testCase], record: recorded.Add);
+
+        string?[] exceptionTypes = ["Xunit.Sdk.TestTimeoutException"];
+        string?[] messages = ["Test execution timed out after 200 milliseconds"];
+        string?[] stackTraces = [string.Empty];
+        sink.OnMessage(Starting("test", "case", "Probe.OutcomeTests.TimesOut", DateTimeOffset.UtcNow));
+        sink.OnMessage(Mock.Of<ITestFailed>(m =>
+            m.TestUniqueID == "test" &&
+            m.Cause == FailureCause.Timeout &&
+            m.ExceptionTypes == exceptionTypes &&
+            m.Messages == messages &&
+            m.StackTraces == stackTraces &&
+            m.Output == string.Empty));
+
+        TestExecution execution = Assert.Single(recorded);
+        Assert.Equal(TestOutcome.Timeout, execution.Outcome);
+        Assert.Equal(TimeoutBudget.Declared(TimeSpan.FromMilliseconds(200)), execution.TimeoutBudget);
+        Assert.Null(execution.Failure!.Site);
+    }
+
+    [Fact]
+    public void AnExplicitTestTheRunLeftOut_IsNotRecorded()
+    {
+        var recorded = new List<TestExecution>();
         IXunitTestCase testCase = TestCase("case", nameof(OutcomeTests.RunsOnlyWhenAskedFor));
-        XpingMessageSink sink = CreateSink(Collecting([]), [testCase], record: recorded.Add, tracker: tracker.Object);
+        XpingMessageSink sink = CreateSink(Collecting([]), [testCase], record: recorded.Add);
 
         sink.OnMessage(Starting("test", "case", "Probe.OutcomeTests.RunsOnlyWhenAskedFor", DateTimeOffset.UtcNow));
         sink.OnMessage(Mock.Of<ITestNotRun>(m => m.TestUniqueID == "test"));
 
         Assert.Empty(recorded);
-        tracker.Verify(t => t.RecordTestStart(It.IsAny<string>()), Times.Once);
-        tracker.Verify(t => t.RecordTestEnd(It.IsAny<string>()), Times.Once);
+
+        // Nothing is left pending: a later result under the same id is not recorded either.
+        sink.OnMessage(Mock.Of<ITestPassed>(m => m.TestUniqueID == "test" && m.Output == string.Empty));
+        Assert.Empty(recorded);
     }
 
     [Fact]
@@ -172,7 +245,7 @@ public sealed class XpingMessageSinkTests
     }
 
     [Fact]
-    public void ASkippedTest_LastsFromItsStartToItsFinishAndKeepsItsReason()
+    public void ASkippedTest_LastsFromItsStartToItsFinish()
     {
         var recorded = new List<TestExecution>();
         XpingMessageSink sink = CreateSink(Collecting([]), [TestCase("case", nameof(OutcomeTests.Passes))], record: recorded.Add);
@@ -185,7 +258,7 @@ public sealed class XpingMessageSinkTests
         TestExecution execution = Assert.Single(recorded);
         Assert.Equal(TestOutcome.Skipped, execution.Outcome);
         Assert.Equal(TimeSpan.FromMilliseconds(30), execution.Duration);
-        Assert.Equal("Test skipped: not today", execution.ErrorMessage);
+        Assert.Null(execution.Failure);
     }
 
     /// <summary>The two times come from different clocks, so a finish can read as earlier than the start.</summary>
@@ -203,9 +276,8 @@ public sealed class XpingMessageSinkTests
         Assert.Equal(TimeSpan.Zero, Assert.Single(recorded).Duration);
     }
 
-    // The trace is left out of the upload, not out of the recording: the local store keeps it.
     [Fact]
-    public void AFailedTest_AlwaysKeepsItsTraceAndHash()
+    public void AFailedTest_KeepsItsExceptionTraceAndSite()
     {
         var recorded = new List<TestExecution>();
         XpingMessageSink sink = CreateSink(
@@ -226,40 +298,31 @@ public sealed class XpingMessageSinkTests
 
         TestExecution execution = Assert.Single(recorded);
         Assert.Equal(TestOutcome.Failed, execution.Outcome);
-        Assert.Equal("boom", execution.ErrorMessage);
-        Assert.NotNull(execution.StackTrace);
-        Assert.NotNull(execution.StackTraceHash);
-        Assert.False(execution.StackTraceOmitted);
-        Assert.Equal(FailureSite.TestBody, execution.Site);
+        Assert.NotNull(execution.Failure);
+        Assert.Equal("System.InvalidOperationException", execution.Failure.ExceptionType);
+        Assert.Equal("boom", execution.Failure.Message);
+        Assert.NotNull(execution.Failure.StackTrace);
+        Assert.Equal(FailureSite.TestBody, execution.Failure.Site);
     }
 
     // ---------------------------------------------------------------------------
     // Arguments and names
     // ---------------------------------------------------------------------------
 
-    [Theory]
-    [InlineData("Probe.Tests.Theory(value: 1)", "value: 1")]
-    [InlineData("Probe.Tests.Theory(a: 1, b: \"x (y)\")", "a: 1, b: \"x (y)\"")]
-    [InlineData("A custom name", "A custom name")]
-    public void ArgumentText_ReadsTheArgumentListOutOfTheDisplayName(string displayName, string expected)
-    {
-        Assert.Equal(expected, XpingMessageSink.ArgumentText(displayName));
-    }
-
     [Fact]
     public void ResolveArguments_AMethodWithoutParameters_HasNone()
     {
         IXunitTestCase testCase = TestCase("case", nameof(OutcomeTests.Passes));
 
-        Assert.Null(XpingMessageSink.ResolveArguments(testCase, "Probe.OutcomeTests.Passes"));
+        Assert.Null(XpingMessageSink.ResolveArguments(testCase));
     }
 
     [Fact]
-    public void ResolveArguments_ATheoryRow_IsTheArgumentTextOfItsDisplayName()
+    public void ResolveArguments_ATheoryRowXunitDidNotPreEnumerate_HasNone()
     {
         IXunitTestCase testCase = TestCase("case", nameof(OutcomeTests.Theory));
 
-        Assert.Equal(["value: 2"], XpingMessageSink.ResolveArguments(testCase, "Probe.OutcomeTests.Theory(value: 2)"));
+        Assert.Null(XpingMessageSink.ResolveArguments(testCase));
     }
 
     /// <summary>
@@ -267,30 +330,12 @@ public sealed class XpingMessageSinkTests
     /// display the same. A pre-enumerated case carries its arguments, which still tell them apart.
     /// </summary>
     [Fact]
-    public void ResolveArguments_ADisplayNameXunitShortened_IsTheArgumentsTheCaseCarries()
+    public void ResolveArguments_APreEnumeratedRow_IsTheArgumentsTheCaseCarries()
     {
         object[] arguments = [new string('a', 60) + "b"];
         IXunitTestCase testCase = TestCase("case", nameof(OutcomeTests.Theory), arguments);
 
-        Assert.Equal(arguments, XpingMessageSink.ResolveArguments(testCase, "Probe.OutcomeTests.Theory(value: \"aaaa\"\u00B7\u00B7\u00B7)"));
-    }
-
-    [Fact]
-    public void ResolveArguments_AShortenedDisplayNameOfACaseWithoutArguments_IsItsArgumentText()
-    {
-        IXunitTestCase testCase = TestCase("case", nameof(OutcomeTests.Theory));
-
-        Assert.Equal(
-            ["value: \"aaaa\"\u00B7\u00B7\u00B7"],
-            XpingMessageSink.ResolveArguments(testCase, "Probe.OutcomeTests.Theory(value: \"aaaa\"\u00B7\u00B7\u00B7)"));
-    }
-
-    [Theory]
-    [InlineData("Test collection for Shop.CartTests (id: 3162997e34be91f108c54ac8)", "Test collection for Shop.CartTests")]
-    [InlineData("Database", "Database")]
-    public void CollectionName_DropsTheIdOfADefaultCollection(string displayName, string expected)
-    {
-        Assert.Equal(expected, XpingMessageSink.CollectionName(displayName));
+        Assert.Equal(arguments, XpingMessageSink.ResolveArguments(testCase));
     }
 
     // ---------------------------------------------------------------------------
@@ -327,7 +372,8 @@ public sealed class XpingMessageSinkTests
             sink.OnMessage(Mock.Of<ITestPassed>(m => m.TestUniqueID == test && m.Output == string.Empty));
         }
 
-        Assert.Equal([2, 2], recorded.Select(execution => execution.Retry!.AttemptNumber));
+        Assert.Equal([2, 2], recorded.Select(execution => execution.Attempt.Number));
+        Assert.All(recorded, execution => Assert.Equal(AttemptOrigin.FrameworkRetry, execution.Attempt.Origin));
     }
 
     [Theory]
@@ -428,9 +474,9 @@ public sealed class XpingMessageSinkTests
     }
 
     [Fact]
-    public void ResolveFailureSite_AFailureWithoutATrace_IsUnknown()
+    public void ResolveFailureSite_AFailureWithoutATrace_HasNoSite()
     {
-        Assert.Equal((FailureSite.Unknown, null), Resolve(TestOutcome.Failed, "System.Exception", "boom", string.Empty));
+        Assert.Equal(((FailureSite?)null, (string?)null), Resolve(TestOutcome.Failed, "System.Exception", "boom", string.Empty));
     }
 
     /// <summary>
@@ -447,10 +493,10 @@ public sealed class XpingMessageSinkTests
     }
 
     [Fact]
-    public void ResolveFailureSite_NoFrameItCanPlace_IsUnknown()
+    public void ResolveFailureSite_NoFrameItCanPlace_HasNoSite()
     {
         Assert.Equal(
-            (FailureSite.Unknown, null),
+            ((FailureSite?)null, (string?)null),
             Resolve(TestOutcome.Failed, "System.Exception", "boom", Frame("Probe.Helpers", "Compute")));
     }
 
@@ -460,7 +506,7 @@ public sealed class XpingMessageSinkTests
         var (site, _) = XpingMessageSink.ResolveFailureSite(
             TestOutcome.Failed, testClassName: null, TestMethod, "System.Exception", "boom", Frame(TestClass, TestMethod));
 
-        Assert.Equal(FailureSite.Unknown, site);
+        Assert.Null(site);
     }
 
     /// <summary>
@@ -555,7 +601,7 @@ public sealed class XpingMessageSinkTests
     }
 
     [Fact]
-    public void ResolveFailureSite_ATimeout_IsUnknown()
+    public void ResolveFailureSite_ATimeout_HasNoSite()
     {
         var (site, member) = Resolve(
             TestOutcome.Timeout,
@@ -563,7 +609,7 @@ public sealed class XpingMessageSinkTests
             "Test execution timed out after 200 milliseconds",
             "   at Xunit.v3.CoreTestRunner`3.<>c__DisplayClass8_0.<<RunTestWithTimeout>b__0>d.MoveNext() in /_/src/xunit.v3.core/Runners/Core/CoreTestRunner.cs:line 109");
 
-        Assert.Equal(FailureSite.Unknown, site);
+        Assert.Null(site);
         Assert.Null(member);
     }
 
@@ -581,20 +627,19 @@ public sealed class XpingMessageSinkTests
         IMessageSink inner,
         IReadOnlyCollection<IXunitTestCase>? testCases = null,
         Action<TestExecution>? record = null,
-        Func<Task<XpingNetworkException?>>? endSession = null,
-        Action<XpingNetworkException>? failRun = null,
-        IExecutionTracker? tracker = null,
+        Func<Task>? endSession = null,
         IRetryDetector<IXunitTestCase>? retryDetector = null) =>
         new(
             inner,
             testCases ?? [],
-            tracker ?? Mock.Of<IExecutionTracker>(),
             retryDetector ?? Mock.Of<IRetryDetector<IXunitTestCase>>(),
-            new TestIdentityGenerator(),
-            assemblyName: "Probe",
+            Binary,
             record ?? (_ => { }),
-            endSession ?? (() => Task.FromResult<XpingNetworkException?>(null)),
-            failRun ?? (_ => { }));
+            endSession ?? (() => Task.CompletedTask));
+
+    // A path in no checkout, so no source path is made repository-relative.
+    private static readonly TestBinary Binary = new(
+        "Fallback", Path.Combine(Path.GetTempPath(), "xping-no-repo", "Probe", "bin", "Debug", "net8.0", "Probe.dll"));
 
     private static IMessageSink Collecting(List<IMessageSinkMessage> received)
     {
@@ -616,10 +661,10 @@ public sealed class XpingMessageSinkTests
             m.StartTime == startTime &&
             m.Traits == new Dictionary<string, IReadOnlyCollection<string>>());
 
-    private static IXunitTestCase TestCase(string id, string probeMethod, object[]? arguments = null) =>
-        TestCase(id, typeof(OutcomeTests), probeMethod, arguments);
+    private static IXunitTestCase TestCase(string id, string probeMethod, object[]? arguments = null, int timeout = 0) =>
+        TestCase(id, typeof(OutcomeTests), probeMethod, arguments, timeout);
 
-    private static IXunitTestCase TestCase(string id, Type probeClass, string probeMethod, object[]? arguments = null)
+    private static IXunitTestCase TestCase(string id, Type probeClass, string probeMethod, object[]? arguments = null, int timeout = 0)
     {
         MethodInfo method = probeClass.GetMethod(probeMethod)!;
 
@@ -638,6 +683,7 @@ public sealed class XpingMessageSinkTests
         testCase.Setup(c => c.TestClassName).Returns(probeClass.FullName!);
         testCase.Setup(c => c.TestMethodName).Returns(probeMethod);
         testCase.Setup(c => c.TestCaseDisplayName).Returns($"{probeClass.FullName}.{probeMethod}");
+        testCase.Setup(c => c.Timeout).Returns(timeout);
         return testCase.Object;
     }
 }

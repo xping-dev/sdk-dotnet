@@ -6,7 +6,7 @@
 using System.Diagnostics;
 using System.Reflection;
 using Moq;
-using Xping.Sdk.Core.Models.Executions;
+using Xping.Session.Models.Executions;
 using Xunit.Abstractions;
 using Xunit.Sdk;
 
@@ -125,10 +125,9 @@ public sealed class XpingMessageSinkTests
     [Fact]
     public void ResolveTimeoutBudget_TestCaseWithTimeout_ReturnsDeclaredBudget()
     {
-        var (budget, source) = InvokeResolveTimeoutBudget(timeout: 500);
+        TimeoutBudget? budget = InvokeResolveTimeoutBudget(timeout: 500);
 
-        Assert.Equal(TimeSpan.FromMilliseconds(500), budget);
-        Assert.Equal(TimeoutBudgetSource.Declared, source);
+        Assert.Equal(TimeoutBudget.Declared(TimeSpan.FromMilliseconds(500)), budget);
     }
 
     /// <summary>
@@ -137,10 +136,7 @@ public sealed class XpingMessageSinkTests
     [Fact]
     public void ResolveTimeoutBudget_TestCaseWithZeroTimeout_ReturnsNoBudget()
     {
-        var (budget, source) = InvokeResolveTimeoutBudget(timeout: 0);
-
-        Assert.Null(budget);
-        Assert.Null(source);
+        Assert.Null(InvokeResolveTimeoutBudget(timeout: 0));
     }
 
     /// <summary>
@@ -149,13 +145,10 @@ public sealed class XpingMessageSinkTests
     [Fact]
     public void ResolveTimeoutBudget_NonXunitTestCase_ReturnsNoBudget()
     {
-        var (budget, source) = InvokeResolveTimeoutBudget(timeout: null);
-
-        Assert.Null(budget);
-        Assert.Null(source);
+        Assert.Null(InvokeResolveTimeoutBudget(timeout: null));
     }
 
-    private static (TimeSpan? budget, TimeoutBudgetSource? source) InvokeResolveTimeoutBudget(int? timeout)
+    private static TimeoutBudget? InvokeResolveTimeoutBudget(int? timeout)
     {
         ITestCase testCase;
         if (timeout is { } value)
@@ -173,8 +166,7 @@ public sealed class XpingMessageSinkTests
             "ResolveTimeoutBudget",
             BindingFlags.NonPublic | BindingFlags.Static)!;
 
-        object? result = method.Invoke(null, [testCase]);
-        return ((TimeSpan? budget, TimeoutBudgetSource? source))result!;
+        return (TimeoutBudget?)method.Invoke(null, [testCase]);
     }
 
     private static TestOutcome InvokeClassifyFailure(

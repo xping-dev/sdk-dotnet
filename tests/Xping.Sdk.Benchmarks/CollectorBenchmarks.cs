@@ -8,10 +8,9 @@
 using BenchmarkDotNet.Attributes;
 using Microsoft.Extensions.Options;
 using Xping.Sdk.Core.Configuration;
-using Xping.Sdk.Core.Models.Builders;
-using Xping.Sdk.Core.Models.Executions;
 using Xping.Sdk.Core.Services.Collector;
 using Xping.Sdk.Core.Services.Collector.Internals;
+using Xping.Session.Models.Executions;
 
 namespace Xping.Sdk.Benchmarks;
 
@@ -38,13 +37,7 @@ public class CollectorBenchmarks
     [GlobalSetup]
     public void Setup()
     {
-        _config = new XpingConfiguration
-        {
-            Enabled = true,
-            ApiKey = "bench-test-key",
-            ProjectId = "bench-project",
-            BatchSize = 1000
-        };
+        _config = new XpingConfiguration();
 
         _collector = new TestExecutionCollector(Options.Create(_config));
 
@@ -116,24 +109,7 @@ public class CollectorBenchmarks
     /// <summary>
     /// Creates a sample TestExecution for benchmarking.
     /// </summary>
-    private static TestExecution CreateTestExecution(string testName)
-    {
-        var identity = new TestIdentityBuilder()
-            .WithTestFingerprint(Guid.NewGuid().ToString("N"))
-            .WithFullyQualifiedName($"Benchmark.Tests.{testName}")
-            .WithAssembly("Benchmark.Tests")
-            .WithNamespace("Benchmark.Tests")
-            .WithClassName("BenchmarkTests")
-            .WithMethodName(testName)
-            .Build();
-
-        return new TestExecutionBuilder()
-            .WithTestName(testName)
-            .WithOutcome(TestOutcome.Passed)
-            .WithDuration(TimeSpan.FromMilliseconds(100))
-            .WithStartTime(DateTime.UtcNow.AddMilliseconds(-100))
-            .WithEndTime(DateTime.UtcNow)
-            .WithIdentity(identity)
-            .Build();
-    }
+    private static TestExecution CreateTestExecution(string testName) =>
+        BenchmarkData.Execution(
+            BenchmarkData.Identity("BenchmarkTests", testName, 42), TestOutcome.Passed, durationMs: 100);
 }

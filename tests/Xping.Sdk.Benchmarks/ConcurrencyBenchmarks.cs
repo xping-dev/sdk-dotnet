@@ -3,34 +3,50 @@
  * License: [MIT]
  */
 
-#pragma warning disable CA1515 // Consider making public types internal
-#pragma warning disable CA5394 // Do not use insecure randomness
-#pragma warning disable CA1001 // Types that own disposable fields should be disposable
-#pragma warning disable CA1024 // Use properties where appropriate
-#pragma warning disable IDE0055 // Fix formatting
-
-namespace Xping.Sdk.Benchmarks;
-
-using System;
-using System.Linq;
-using System.Threading.Tasks;
 using BenchmarkDotNet.Attributes;
 using Microsoft.Extensions.Options;
 using Xping.Sdk.Core.Configuration;
-using Xping.Sdk.Core.Models.Builders;
-using Xping.Sdk.Core.Models.Executions;
 using Xping.Sdk.Core.Services.Collector;
 using Xping.Sdk.Core.Services.Collector.Internals;
+using Xping.Session.Models.Executions;
+
+namespace Xping.Sdk.Benchmarks;
 
 /// <summary>
 /// Concurrency stress testing benchmarks for multi-threaded scenarios.
-/// Tests thread-safety, lock contention, and race condition detection under extreme parallelism.
+/// Tests thread-safety and contention when parallel test workers record at once.
 /// </summary>
 [MemoryDiagnoser]
 [ThreadingDiagnoser]
 public class ConcurrencyBenchmarks
 {
-    private readonly Random _random = new();
+    private static readonly IOptions<XpingConfiguration> Configuration = Options.Create(new XpingConfiguration());
+
+    // A test of worker <thread>, every <failEvery>th failed (0: none).
+    private static TestExecution Test(string prefix, int thread, int i, int failEvery = 0) =>
+        BenchmarkData.Execution(
+            BenchmarkData.Identity($"{prefix}Thread{thread}Tests", $"Test_{i}", 10 + i),
+            failEvery > 0 && i % failEvery == 0 ? TestOutcome.Failed : TestOutcome.Passed,
+            durationMs: 5 + (i % 75));
+
+    private static async Task RecordInParallel(
+        ITestExecutionCollector collector, int threads, int testsEach, string prefix, int failEvery = 0, int drainEvery = 0)
+    {
+        Task[] tasks = Enumerable.Range(0, threads).Select(async thread =>
+        {
+            for (int i = 0; i < testsEach; i++)
+            {
+                collector.RecordTest(Test(prefix, thread, i, failEvery));
+
+                if (drainEvery > 0 && i % drainEvery == drainEvery - 1)
+                    _ = collector.Drain();
+            }
+
+            await Task.Yield();
+        }).ToArray();
+
+        await Task.WhenAll(tasks).ConfigureAwait(false);
+    }
 
     /// <summary>
     /// Low parallelism: 4 threads recording simultaneously.
@@ -39,77 +55,20 @@ public class ConcurrencyBenchmarks
     [Benchmark]
     public async Task LowParallelism_4Threads_100TestsEach()
     {
-        var config = new XpingConfiguration
-        {
-            Enabled = true,
-            ApiKey = "concurrency-test-key",
-            ProjectId = "concurrency-project",
-            BatchSize = 50
-        };
-
-        using ITestExecutionCollector collector = new TestExecutionCollector(Options.Create(config));
-
-        var tasks = Enumerable.Range(0, 4).Select(async threadId =>
-        {
-            for (int i = 0; i < 100; i++)
-            {
-                collector.RecordTest(new TestExecutionBuilder()
-                    .WithTestName($"Thread {threadId} Test {i}")
-                    .WithOutcome(TestOutcome.Passed)
-                    .WithDuration(TimeSpan.FromMilliseconds(_random.Next(10, 100)))
-                    .WithStartTime(DateTime.UtcNow.AddMilliseconds(-50))
-                    .WithEndTime(DateTime.UtcNow)
-                    .Build());
-            }
-
-            await Task.Yield();
-        }).ToArray();
-
-        await Task.WhenAll(tasks).ConfigureAwait(false);
+        using ITestExecutionCollector collector = new TestExecutionCollector(Configuration);
+        await RecordInParallel(collector, 4, 100, "Low").ConfigureAwait(false);
         _ = collector.Drain();
     }
 
     /// <summary>
-    /// Medium parallelism: 8 threads recording simultaneously.
-    /// Validates: Moderate concurrency handling, lock efficiency.
+    /// Medium parallelism: 8 threads recording simultaneously, every 10th test failed.
+    /// Validates: Moderate concurrency handling, failure details built under contention.
     /// </summary>
     [Benchmark]
     public async Task MediumParallelism_8Threads_100TestsEach()
     {
-        var config = new XpingConfiguration
-        {
-            Enabled = true,
-            ApiKey = "concurrency-test-key",
-            ProjectId = "concurrency-project",
-            BatchSize = 100
-        };
-
-        using ITestExecutionCollector collector = new TestExecutionCollector(Options.Create(config));
-
-        var tasks = Enumerable.Range(0, 8).Select(async threadId =>
-        {
-            for (int i = 0; i < 100; i++)
-            {
-                var outcome = i % 10 == 0 ? TestOutcome.Failed : TestOutcome.Passed;
-                var builder = new TestExecutionBuilder()
-                    .WithTestName($"Thread {threadId} Test {i}")
-                    .WithOutcome(outcome)
-                    .WithDuration(TimeSpan.FromMilliseconds(_random.Next(5, 80)))
-                    .WithStartTime(DateTime.UtcNow.AddMilliseconds(-40))
-                    .WithEndTime(DateTime.UtcNow);
-
-                if (i % 10 == 0)
-                {
-                    builder.WithException(null, $"Thread {threadId} test {i} failed", null);
-                }
-
-                collector.RecordTest(builder.Build());
-            }
-
-            await Task.Yield();
-        }).ToArray();
-
-        await Task.WhenAll(tasks).ConfigureAwait(false);
+        using ITestExecutionCollector collector = new TestExecutionCollector(Configuration);
+        await RecordInParallel(collector, 8, 100, "Medium", failEvery: 10).ConfigureAwait(false);
         _ = collector.Drain();
     }
 
@@ -120,33 +79,8 @@ public class ConcurrencyBenchmarks
     [Benchmark]
     public async Task HighParallelism_16Threads_100TestsEach()
     {
-        var config = new XpingConfiguration
-        {
-            Enabled = true,
-            ApiKey = "concurrency-test-key",
-            ProjectId = "concurrency-project",
-            BatchSize = 200
-        };
-
-        using ITestExecutionCollector collector = new TestExecutionCollector(Options.Create(config));
-
-        var tasks = Enumerable.Range(0, 16).Select(async threadId =>
-        {
-            for (int i = 0; i < 100; i++)
-            {
-                collector.RecordTest(new TestExecutionBuilder()
-                    .WithTestName($"Thread {threadId} Test {i}")
-                    .WithOutcome(TestOutcome.Passed)
-                    .WithDuration(TimeSpan.FromMilliseconds(_random.Next(5, 60)))
-                    .WithStartTime(DateTime.UtcNow.AddMilliseconds(-30))
-                    .WithEndTime(DateTime.UtcNow)
-                    .Build());
-            }
-
-            await Task.Yield();
-        }).ToArray();
-
-        await Task.WhenAll(tasks).ConfigureAwait(false);
+        using ITestExecutionCollector collector = new TestExecutionCollector(Configuration);
+        await RecordInParallel(collector, 16, 100, "High").ConfigureAwait(false);
         _ = collector.Drain();
     }
 
@@ -157,76 +91,20 @@ public class ConcurrencyBenchmarks
     [Benchmark]
     public async Task ExtremeParallelism_32Threads_50TestsEach()
     {
-        var config = new XpingConfiguration
-        {
-            Enabled = true,
-            ApiKey = "concurrency-test-key",
-            ProjectId = "concurrency-project",
-            BatchSize = 200
-        };
-
-        using ITestExecutionCollector collector = new TestExecutionCollector(Options.Create(config));
-
-        var tasks = Enumerable.Range(0, 32).Select(async threadId =>
-        {
-            for (int i = 0; i < 50; i++)
-            {
-                collector.RecordTest(new TestExecutionBuilder()
-                    .WithTestName($"Thread {threadId} Test {i}")
-                    .WithOutcome(TestOutcome.Passed)
-                    .WithDuration(TimeSpan.FromMilliseconds(_random.Next(5, 50)))
-                    .WithStartTime(DateTime.UtcNow.AddMilliseconds(-25))
-                    .WithEndTime(DateTime.UtcNow)
-                    .Build());
-            }
-
-            await Task.Yield();
-        }).ToArray();
-
-        await Task.WhenAll(tasks).ConfigureAwait(false);
+        using ITestExecutionCollector collector = new TestExecutionCollector(Configuration);
+        await RecordInParallel(collector, 32, 50, "Extreme").ConfigureAwait(false);
         _ = collector.Drain();
     }
 
     /// <summary>
-    /// Contended drain: Multiple threads triggering drain simultaneously.
+    /// Contended drain: Multiple threads draining while others record.
     /// Validates: Drain operation thread-safety, no race conditions.
     /// </summary>
     [Benchmark]
     public async Task ContendedDrain_8Threads_DrainAfterEach10Tests()
     {
-        var config = new XpingConfiguration
-        {
-            Enabled = true,
-            ApiKey = "concurrency-test-key",
-            ProjectId = "concurrency-project",
-            BatchSize = 50
-        };
-
-        using ITestExecutionCollector collector = new TestExecutionCollector(Options.Create(config));
-
-        var tasks = Enumerable.Range(0, 8).Select(async threadId =>
-        {
-            for (int i = 0; i < 50; i++)
-            {
-                collector.RecordTest(new TestExecutionBuilder()
-                    .WithTestName($"Flush Thread {threadId} Test {i}")
-                    .WithOutcome(TestOutcome.Passed)
-                    .WithDuration(TimeSpan.FromMilliseconds(_random.Next(10, 80)))
-                    .WithStartTime(DateTime.UtcNow.AddMilliseconds(-45))
-                    .WithEndTime(DateTime.UtcNow)
-                    .Build());
-
-                // Trigger drain every 10 tests
-                if (i % 10 == 9)
-                {
-                    _ = collector.Drain();
-                }
-            }
-
-            await Task.Yield();
-        }).ToArray();
-
-        await Task.WhenAll(tasks).ConfigureAwait(false);
+        using ITestExecutionCollector collector = new TestExecutionCollector(Configuration);
+        await RecordInParallel(collector, 8, 50, "Drain", drainEvery: 10).ConfigureAwait(false);
         _ = collector.Drain();
     }
 
@@ -237,34 +115,19 @@ public class ConcurrencyBenchmarks
     [Benchmark]
     public async Task MixedOperations_RecordAndDrain_12Threads()
     {
-        var config = new XpingConfiguration
-        {
-            Enabled = true,
-            ApiKey = "concurrency-test-key",
-            ProjectId = "concurrency-project",
-            BatchSize = 100
-        };
-
-        using ITestExecutionCollector collector = new TestExecutionCollector(Options.Create(config));
+        using ITestExecutionCollector collector = new TestExecutionCollector(Configuration);
 
         // 8 threads recording, 4 threads periodically draining
-        var recordTasks = Enumerable.Range(0, 8).Select(async threadId =>
+        Task[] recordTasks = Enumerable.Range(0, 8).Select(async thread =>
         {
             for (int i = 0; i < 100; i++)
             {
-                collector.RecordTest(new TestExecutionBuilder()
-                    .WithTestName($"Record Thread {threadId} Test {i}")
-                    .WithOutcome(TestOutcome.Passed)
-                    .WithDuration(TimeSpan.FromMilliseconds(_random.Next(10, 70)))
-                    .WithStartTime(DateTime.UtcNow.AddMilliseconds(-40))
-                    .WithEndTime(DateTime.UtcNow)
-                    .Build());
-
+                collector.RecordTest(Test("Mixed", thread, i));
                 await Task.Yield();
             }
         }).ToArray();
 
-        var drainTasks = Enumerable.Range(0, 4).Select(async drainId =>
+        Task[] drainTasks = Enumerable.Range(0, 4).Select(async drainer =>
         {
             for (int i = 0; i < 10; i++)
             {
@@ -284,33 +147,8 @@ public class ConcurrencyBenchmarks
     [Benchmark]
     public async Task RapidShortBursts_20Threads_20TestsEach()
     {
-        var config = new XpingConfiguration
-        {
-            Enabled = true,
-            ApiKey = "concurrency-test-key",
-            ProjectId = "concurrency-project",
-            BatchSize = 50
-        };
-
-        using ITestExecutionCollector collector = new TestExecutionCollector(Options.Create(config));
-
-        var tasks = Enumerable.Range(0, 20).Select(async threadId =>
-        {
-            for (int i = 0; i < 20; i++)
-            {
-                collector.RecordTest(new TestExecutionBuilder()
-                    .WithTestName($"Burst Thread {threadId} Test {i}")
-                    .WithOutcome(TestOutcome.Passed)
-                    .WithDuration(TimeSpan.FromMilliseconds(_random.Next(5, 40)))
-                    .WithStartTime(DateTime.UtcNow.AddMilliseconds(-20))
-                    .WithEndTime(DateTime.UtcNow)
-                    .Build());
-            }
-
-            await Task.Yield();
-        }).ToArray();
-
-        await Task.WhenAll(tasks).ConfigureAwait(false);
+        using ITestExecutionCollector collector = new TestExecutionCollector(Configuration);
+        await RecordInParallel(collector, 20, 20, "Burst").ConfigureAwait(false);
         _ = collector.Drain();
     }
 }

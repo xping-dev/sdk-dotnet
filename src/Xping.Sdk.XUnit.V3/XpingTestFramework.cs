@@ -3,10 +3,8 @@
  * License: [MIT]
  */
 
-using System.Diagnostics;
 using System.Reflection;
 using Xping.Sdk.Core.Exceptions;
-using Xping.Sdk.Core.Services.Statistics;
 using Xunit;
 using Xunit.v3;
 
@@ -25,10 +23,6 @@ public sealed class XpingTestFramework : XunitTestFramework
 {
     private readonly string? _configFileName;
     private readonly Func<XpingContext, XpingExecutorServices> _resolveServices;
-
-    // Shared by the discoverer and the executor this framework creates. The runner may ask for the
-    // executor before it discovers, so the executor is handed the place a count will be, not a count.
-    private readonly TestCaseCensus _census = new();
 
     /// <summary>
     /// Initializes a new instance of the <see cref="XpingTestFramework"/> class.
@@ -52,24 +46,7 @@ public sealed class XpingTestFramework : XunitTestFramework
     {
         _configFileName = configFileName;
         _resolveServices = resolveServices;
-
-        try
-        {
-            // Only here is the runner's own code on the call stack.
-            XpingContext.RecordRunner(TestRunnerDetection.Detect(
-                CallerTypeNames(),
-                Environment.GetCommandLineArgs(),
-                Environment.GetEnvironmentVariables().Keys.Cast<object>().Select(key => key.ToString())));
-        }
-        catch (Exception ex)
-        {
-            Console.Error.WriteLine($"[Xping] Could not detect the test runner: {ex.Message}");
-        }
     }
-
-    /// <inheritdoc/>
-    protected override ITestFrameworkDiscoverer CreateDiscoverer(Assembly assembly) =>
-        new XpingTestFrameworkDiscoverer(base.CreateDiscoverer(assembly), _census);
 
     /// <inheritdoc/>
     protected override ITestFrameworkExecutor CreateExecutor(Assembly assembly)
@@ -93,12 +70,9 @@ public sealed class XpingTestFramework : XunitTestFramework
         if (services is null)
             return base.CreateExecutor(assembly);
 
-        return new XpingTestFrameworkExecutor(new XunitTestAssembly(assembly, _configFileName), services, _census);
+        return new XpingTestFrameworkExecutor(new XunitTestAssembly(assembly, _configFileName), services);
     }
 
     // Shown with diagnosticMessages enabled in xunit.runner.json.
     private static void ReportToRunner(string message) => TestContext.Current.SendDiagnosticMessage(message);
-
-    private static IEnumerable<string?> CallerTypeNames() =>
-        new StackTrace().GetFrames()?.Select(frame => frame?.GetMethod()?.DeclaringType?.FullName) ?? [];
 }
