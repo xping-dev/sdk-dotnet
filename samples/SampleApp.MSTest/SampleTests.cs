@@ -26,7 +26,7 @@ public class CalculatorTests : XpingTestBase
         Assert.AreEqual(5, result);
     }
 
-    [TestMethod("Verifies that a test which throws an exception is properly tracked")]
+    [TestMethod(DisplayName = "Verifies that a test which throws an exception is properly tracked")]
     [TestCategory("Unit")]
     public void ThrowingTestIsTracked()
     {
@@ -49,7 +49,7 @@ public class CalculatorTests : XpingTestBase
     /// reached an assertion and left a message behind. Nothing here asserted anything.
     /// </para>
     /// </remarks>
-    [TestMethod("Verifies that a test killed for overrunning its timeout is tracked as a timeout")]
+    [TestMethod(DisplayName = "Verifies that a test killed for overrunning its timeout is tracked as a timeout")]
     [TestCategory("Unit")]
     [TestCategory("Timeout")]
     [Timeout(500)]
@@ -70,7 +70,7 @@ public class CalculatorTests : XpingTestBase
     /// plain <c>[Timeout]</c> abandons the test rather than cancelling it, async or not, and Xping
     /// records it as <c>Outcome = Timeout</c> with the 500 ms budget.
     /// </remarks>
-    [TestMethod("Verifies that an async test killed for overrunning its timeout is tracked as a timeout")]
+    [TestMethod(DisplayName = "Verifies that an async test killed for overrunning its timeout is tracked as a timeout")]
     [TestCategory("Unit")]
     [TestCategory("Timeout")]
     [Timeout(500)]
@@ -86,11 +86,10 @@ public class CalculatorTests : XpingTestBase
     /// </summary>
     /// <remarks>
     /// With <c>CooperativeCancellation = true</c>, MSTest cancels the test's token instead of
-    /// abandoning the test. The test ends with an <see cref="OperationCanceledException"/>, and
-    /// nothing in <c>[TestCleanup]</c> tells it apart from any other failure, so Xping records it as
-    /// <c>Outcome = Failed</c>. See https://docs.xping.io/sdk/troubleshooting/known-limitations.html.
+    /// abandoning the test. The test ends with an <see cref="OperationCanceledException"/>, which
+    /// MSTest 4 reports as a timeout, and Xping records <c>Outcome = Timeout</c> to match.
     /// </remarks>
-    [TestMethod("Shows that a cooperative timeout which observes its token is tracked as failed")]
+    [TestMethod(DisplayName = "Shows that a cooperative timeout which observes its token is tracked as timed out")]
     [TestCategory("Unit")]
     [TestCategory("Timeout")]
     [Timeout(500, CooperativeCancellation = true)]
@@ -108,7 +107,7 @@ public class CalculatorTests : XpingTestBase
     /// MSTest passes a cooperative test that runs to completion, even past its budget, and Xping
     /// records it as <c>Outcome = Passed</c> to match. See https://docs.xping.io/sdk/troubleshooting/known-limitations.html.
     /// </remarks>
-    [TestMethod("Shows that a cooperative timeout which ignores its token is tracked as passed")]
+    [TestMethod(DisplayName = "Shows that a cooperative timeout which ignores its token is tracked as passed")]
     [TestCategory("Unit")]
     [TestCategory("Timeout")]
     [Timeout(500, CooperativeCancellation = true)]

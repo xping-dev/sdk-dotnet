@@ -3,9 +3,9 @@
  * License: [MIT]
  */
 
-using System.Globalization;
-using System.Text.Json;
-using Xping.Sdk.Core.Services.LocalStore;
+using Xping.Sdk.XUnit.V3.Probe;
+using Xping.Session.Models;
+using Xping.Session.Models.Executions;
 using Xunit.Sdk;
 
 namespace Xping.Sdk.XUnit.V3.Tests;
@@ -20,17 +20,17 @@ public sealed class XpingTestFrameworkTests(WholeProbeRun probe) : IClassFixture
     private readonly ProbeRun _run = probe.Run;
 
     [Theory]
-    [InlineData("OutcomeTests.Passes", "passed")]
-    [InlineData("OutcomeTests.FailsAnAssertion", "failed")]
-    [InlineData("OutcomeTests.Throws", "failed")]
-    [InlineData("OutcomeTests.TimesOut", "timeout")]
-    [InlineData("OutcomeTests.SkippedStatically", "skipped")]
-    [InlineData("OutcomeTests.SkippedWhileRunning", "skipped")]
-    [InlineData("ClassFixtureTests.NeedsTheFixture", "failed")]
-    [InlineData("CollectionFixtureTests.NeedsTheCollection", "failed")]
-    public void EveryTestThatRanIsRecordedWithItsOutcome(string test, string outcome)
+    [InlineData("OutcomeTests.Passes", TestOutcome.Passed)]
+    [InlineData("OutcomeTests.FailsAnAssertion", TestOutcome.Failed)]
+    [InlineData("OutcomeTests.Throws", TestOutcome.Failed)]
+    [InlineData("OutcomeTests.TimesOut", TestOutcome.Timeout)]
+    [InlineData("OutcomeTests.SkippedStatically", TestOutcome.Skipped)]
+    [InlineData("OutcomeTests.SkippedWhileRunning", TestOutcome.Skipped)]
+    [InlineData("ClassFixtureTests.NeedsTheFixture", TestOutcome.Failed)]
+    [InlineData("CollectionFixtureTests.NeedsTheCollection", TestOutcome.Failed)]
+    public void EveryTestThatRanIsRecordedWithItsOutcome(string test, TestOutcome outcome)
     {
-        Assert.Equal(outcome, _run.Execution(test).GetProperty("outcome").GetString());
+        Assert.Equal(outcome, _run.Execution(test).Outcome);
     }
 
     [Fact]
@@ -40,89 +40,85 @@ public sealed class XpingTestFrameworkTests(WholeProbeRun probe) : IClassFixture
     }
 
     [Fact]
+    public void TheSessionIsACompleteSessionOfTheDotnetSdk()
+    {
+        Assert.Equal(TestSessionState.Complete, _run.Session.State);
+        Assert.Equal(SessionProducer.SdkDotnet, _run.Session.Producer.Name);
+        Assert.False(string.IsNullOrEmpty(_run.Session.Producer.Version));
+    }
+
+    [Fact]
+    public void EveryTestIsNamedByItsDeclaringMethodInTheProbeAssembly()
+    {
+        TestExecution passes = _run.Execution("OutcomeTests.Passes");
+
+        Assert.Equal(typeof(OutcomeTests).FullName + ".Passes", passes.Identity.FullyQualifiedName);
+        Assert.Equal(typeof(OutcomeTests).Assembly.GetName().Name, passes.Identity.Assembly);
+        Assert.NotNull(passes.Target);
+    }
+
+    [Fact]
     public void AFailureKeepsItsExceptionMessageAndTrace()
     {
-        JsonElement thrown = _run.Execution("OutcomeTests.Throws");
+        Failure failure = _run.Execution("OutcomeTests.Throws").Failure!;
 
-        Assert.Equal(typeof(InvalidOperationException).FullName, thrown.GetProperty("exceptionType").GetString());
-        Assert.Equal("thrown by the test body", thrown.GetProperty("errorMessage").GetString());
-        Assert.Contains("OutcomeTests.Throws()", thrown.GetProperty("stackTrace").GetString(), StringComparison.Ordinal);
+        Assert.Equal(typeof(InvalidOperationException).FullName, failure.ExceptionType);
+        Assert.Equal("thrown by the test body", failure.Message);
+        Assert.Contains("OutcomeTests.Throws()", failure.StackTrace, StringComparison.Ordinal);
     }
 
     /// <summary>
-    /// This run does not pre-enumerate theories, as xUnit's own console runner does not, and a case
-    /// that was not pre-enumerated carries no arguments. Were the rows not told apart by the arguments
-    /// in their display names, both would share one identity and their history would merge.
+    /// This run does not pre-enumerate theories, as xUnit's own console runner does not, so the case
+    /// xUnit runs carries no arguments. Each row's own arguments still reach the sink: the executor
+    /// turns on synchronous message reporting, and the row is read from its TestContext.
     /// </summary>
     [Fact]
-    public void TheoryRowsAreRecordedSeparatelyWithTheirArguments()
+    public void TheoryRowsAreRecordedSeparatelyWithTheirRealArguments()
     {
-        JsonElement first = _run.Execution("OutcomeTests.Theory(value: 1)");
-        JsonElement second = _run.Execution("OutcomeTests.Theory(value: 2)");
+        TestIdentity first = _run.Execution("OutcomeTests.Theory(value: 1)").Identity;
+        TestIdentity second = _run.Execution("OutcomeTests.Theory(value: 2)").Identity;
 
-        Assert.NotEqual(Fingerprint(first), Fingerprint(second));
-        Assert.Equal("value: 1", first.GetProperty("metadata").GetProperty("customAttributes").GetProperty("Arguments").GetString());
-        Assert.Contains("type:theory", Tags(first));
-    }
-
-    [Fact]
-    public void TraitsBecomeCategoriesADescriptionAndTags()
-    {
-        JsonElement metadata = _run.Execution("OutcomeTests.HasTraits").GetProperty("metadata");
-
-        Assert.Equal(["Fast"], metadata.GetProperty("categories").EnumerateArray().Select(c => c.GetString()));
-        Assert.Equal("described by a trait", metadata.GetProperty("description").GetString());
-        Assert.Contains("Owner:checkout", Tags(_run.Execution("OutcomeTests.HasTraits")));
-        Assert.Contains("type:fact", Tags(_run.Execution("OutcomeTests.HasTraits")));
+        Assert.NotEqual(first.Key, second.Key);
+        Assert.Equal(first.FullyQualifiedName, second.FullyQualifiedName);
+        Assert.Equal(CaseIdSource.Producer, first.CaseIdSource);
+        Assert.Equal("1", first.CaseId);
     }
 
     [Fact]
     public void APinnedFingerprintIsUsed()
     {
-        Assert.Equal("pinned-fingerprint", Fingerprint(_run.Execution("OutcomeTests.HasAPinnedFingerprint")));
+        Assert.Equal("pinned-fingerprint", _run.Execution("OutcomeTests.HasAPinnedFingerprint").Identity.Fingerprint);
     }
 
     [Fact]
     public void TheSourceLocationXunitRecordedIsKeptRelativeToTheRepository()
     {
-        JsonElement identity = _run.Execution("OutcomeTests.Passes").GetProperty("identity");
+        SourceLocation source = _run.Execution("OutcomeTests.Passes").Identity.Source!;
 
-        Assert.Equal("tests/Xping.Sdk.XUnit.V3.Probe/ProbeTests.cs", identity.GetProperty("sourceFile").GetString());
-        Assert.True(identity.GetProperty("sourceLineNumber").GetInt32() > 0);
-    }
-
-    [Fact]
-    public void TheOutputATestWroteIsKept()
-    {
-        JsonElement attributes = _run.Execution("OutcomeTests.Passes").GetProperty("metadata").GetProperty("customAttributes");
-
-        Assert.Contains("written by the test", attributes.GetProperty("Output").GetString(), StringComparison.Ordinal);
+        Assert.Equal("tests/Xping.Sdk.XUnit.V3.Probe/ProbeTests.cs", source.File);
+        Assert.True(source.Line > 0);
     }
 
     [Fact]
     public void ATimeoutKeepsItsDeclaredBudgetAndHowLongItRan()
     {
-        JsonElement timedOut = _run.Execution("OutcomeTests.TimesOut");
+        TestExecution timedOut = _run.Execution("OutcomeTests.TimesOut");
 
-        Assert.Equal(TimeSpan.FromMilliseconds(100), Duration(timedOut, "timeoutBudget"));
-        Assert.Equal("declared", timedOut.GetProperty("timeoutBudgetSource").GetString());
-        Assert.True(Duration(timedOut, "duration") >= TimeSpan.FromMilliseconds(90));
+        Assert.Equal(TimeoutBudget.Declared(TimeSpan.FromMilliseconds(100)), timedOut.TimeoutBudget);
+        Assert.True(timedOut.Duration >= TimeSpan.FromMilliseconds(90));
     }
 
     [Theory]
-    [InlineData("OutcomeTests.Throws", "testBody", null)]
-    [InlineData("OutcomeTests.TimesOut", "unknown", null)]
-    [InlineData("ClassFixtureTests.NeedsTheFixture", "fixtureSetup", "BrokenClassFixture..ctor")]
-    [InlineData("CollectionFixtureTests.NeedsTheCollection", "fixtureSetup", "BrokenCollectionFixture..ctor")]
-    [InlineData("ConstructorThrows.Test", "testSetup", "ConstructorThrows..ctor")]
-    [InlineData("InitializeAsyncThrows.Test", "testSetup", "InitializeAsyncThrows.InitializeAsync")]
-    [InlineData("DisposeThrows.Test", "testTeardown", "DisposeThrows.Dispose")]
-    public void TheFailureSiteSaysWhereInTheLifecycleTheTestFailed(string test, string site, string? member)
+    [InlineData("OutcomeTests.Throws", FailureSite.TestBody)]
+    [InlineData("OutcomeTests.TimesOut", null)]
+    [InlineData("ClassFixtureTests.NeedsTheFixture", FailureSite.FixtureSetup)]
+    [InlineData("CollectionFixtureTests.NeedsTheCollection", FailureSite.FixtureSetup)]
+    [InlineData("ConstructorThrows.Test", FailureSite.TestSetup)]
+    [InlineData("InitializeAsyncThrows.Test", FailureSite.TestSetup)]
+    [InlineData("DisposeThrows.Test", FailureSite.TestTeardown)]
+    public void TheFailureSiteSaysWhereInTheLifecycleTheTestFailed(string test, FailureSite? site)
     {
-        JsonElement execution = _run.Execution(test);
-
-        Assert.Equal(site, execution.GetProperty("site").GetString());
-        Assert.Equal(member, execution.TryGetProperty("failureSiteMember", out JsonElement m) ? m.GetString() : null);
+        Assert.Equal(site, _run.Execution(test).Failure!.Site);
     }
 
     /// <summary>
@@ -132,33 +128,12 @@ public sealed class XpingTestFrameworkTests(WholeProbeRun probe) : IClassFixture
     [Fact]
     public void ARetriedTestIsRecordedAsTheAttemptItEndedOn()
     {
-        JsonElement retried = _run.Execution("RetryTests.PassesOnItsSecondAttempt");
+        TestExecution retried = _run.Execution("RetryTests.PassesOnItsSecondAttempt");
 
-        Assert.Equal("passed", retried.GetProperty("outcome").GetString());
-
-        JsonElement retry = retried.GetProperty("retry");
-        Assert.Equal(2, retry.GetProperty("attemptNumber").GetInt32());
-        Assert.True(retry.GetProperty("passedOnRetry").GetBoolean());
-        Assert.Equal(3, retry.GetProperty("maxRetries").GetInt32());
-        Assert.Equal("RetryFact", retry.GetProperty("retryAttributeName").GetString());
-    }
-
-    [Fact]
-    public void TheSessionNamesXunitV3AsItsFramework()
-    {
-        JsonElement properties = _run.Session.GetProperty("environmentInfo").GetProperty("customProperties");
-
-        Assert.Equal(LocalSessionProperties.XUnitV3Framework, properties.GetProperty(LocalSessionProperties.TestFramework).GetString());
-    }
-
-    [Fact]
-    public void AnUnfilteredRunDiscoversAndSelectsEveryTestCase()
-    {
-        // Every case starts, the explicit one the run then leaves out included.
-        int cases = _run.Messages.OfType<ITestCaseStarting>().Count();
-
-        Assert.Equal(cases, _run.AssemblyStatistics.GetProperty("discoveredTestCases").GetInt32());
-        Assert.Equal(cases, _run.AssemblyStatistics.GetProperty("selectedTestCases").GetInt32());
+        Assert.Equal(TestOutcome.Passed, retried.Outcome);
+        Assert.Equal(2, retried.Attempt.Number);
+        Assert.Equal(AttemptOrigin.FrameworkRetry, retried.Attempt.Origin);
+        Assert.Equal("RetryFact", retried.Attempt.RetryAttribute);
     }
 
     [Fact]
@@ -174,13 +149,4 @@ public sealed class XpingTestFrameworkTests(WholeProbeRun probe) : IClassFixture
         Assert.Empty(run.Messages.OfType<IErrorMessage>());
         Assert.Equal(0, run.SessionCount);
     }
-
-    private static string? Fingerprint(JsonElement execution) =>
-        execution.GetProperty("identity").GetProperty("testFingerprint").GetString();
-
-    private static IEnumerable<string?> Tags(JsonElement execution) =>
-        execution.GetProperty("metadata").GetProperty("tags").EnumerateArray().Select(t => t.GetString());
-
-    private static TimeSpan Duration(JsonElement execution, string property) =>
-        TimeSpan.Parse(execution.GetProperty(property).GetString()!, CultureInfo.InvariantCulture);
 }

@@ -6,17 +6,15 @@
 namespace Xping.Integration.Tests;
 
 using System;
-using System.Linq;
-using System.Text.Json;
 using System.Threading.Tasks;
 using FluentAssertions;
 using Xping.Sdk.Integration.Tests.Infrastructure;
+using Xping.Session.Models.Executions;
 using Xunit;
 
 /// <summary>
 /// Runs a failing test in each sample and checks the stored session keeps its stack trace and the
-/// trace's hash. Only the upload leaves the trace out (<c>UploadStackTraces</c>); the CLI groups
-/// failures by what the store holds.
+/// failure signature the CLI groups failures by.
 /// </summary>
 [Collection(SampleRunner.Collection)]
 public sealed class StackTraceRunTests : IDisposable
@@ -32,20 +30,19 @@ public sealed class StackTraceRunTests : IDisposable
     [InlineData("SampleApp.MSTest")]
     [InlineData("SampleApp.XUnit")]
     [InlineData("SampleApp.XUnitV3")]
-    public async Task AFailedTestKeepsItsStackTraceAndHashInTheStore(string sample)
+    public async Task AFailedTestKeepsItsStackTraceAndSignatureInTheStore(string sample)
     {
         (int exitCode, string output) = await _runner
-            .RunAsync(sample, TestRunner.VsTest, $"FullyQualifiedName~.{Throwing}", SampleRunner.LocalOnly)
+            .RunAsync(sample, TestRunner.VsTest, $"FullyQualifiedName~.{Throwing}", SampleRunner.Defaults)
             .ConfigureAwait(true);
 
         // dotnet test's exit code for a run with a failed test: the sample's own failure.
         exitCode.Should().Be(1, "Output:\n{0}", output);
 
-        JsonElement failed = _runner.ReadStoredSession().GetProperty("executions").EnumerateArray()
-            .Single(execution => execution.GetProperty("identity").GetProperty("methodName").GetString() == Throwing);
+        Failure failure = _runner.ReadStoredExecutions()[Throwing].Failure!;
 
-        failed.GetProperty("stackTrace").GetString().Should().Contain(Throwing);
-        failed.GetProperty("stackTraceHash").GetString().Should().NotBeNullOrEmpty();
-        failed.GetProperty("stackTraceOmitted").GetBoolean().Should().BeFalse();
+        failure.StackTrace.Should().Contain(Throwing);
+        failure.Signature.Should().NotBeNull();
+        failure.Signature!.Hash.Should().NotBeNullOrEmpty();
     }
 }

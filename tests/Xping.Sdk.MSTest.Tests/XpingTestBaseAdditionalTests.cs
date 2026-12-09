@@ -113,18 +113,6 @@ public class XpingTestBaseAdditionalTests
     }
 
     [Fact]
-    public void ExtractMetadata_MethodExists()
-    {
-        // Arrange
-        var method = typeof(XpingTestBase).GetMethod(
-            "ExtractMetadata",
-            BindingFlags.NonPublic | BindingFlags.Static);
-
-        // Act & Assert
-        Assert.NotNull(method);
-    }
-
-    [Fact]
     public void MapOutcome_MethodExists()
     {
         // Arrange
@@ -142,19 +130,6 @@ public class XpingTestBaseAdditionalTests
         // Arrange
         var method = typeof(XpingTestBase).GetMethod(
             "CreateTestExecution",
-            BindingFlags.NonPublic | BindingFlags.Static);
-
-        // Act & Assert
-        Assert.NotNull(method);
-    }
-
-    [Fact]
-    public void FindTestClassForContext_MethodExists()
-    {
-        // Arrange — replaces ExtractAssemblyName, whose namespace-root heuristic was removed:
-        // the assembly now comes from the resolved test class.
-        var method = typeof(XpingTestBase).GetMethod(
-            "FindTestClassForContext",
             BindingFlags.NonPublic | BindingFlags.Static);
 
         // Act & Assert

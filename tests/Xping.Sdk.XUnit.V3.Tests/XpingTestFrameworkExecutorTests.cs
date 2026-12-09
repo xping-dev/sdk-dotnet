@@ -15,24 +15,15 @@ namespace Xping.Sdk.XUnit.V3.Tests;
 public sealed class XpingTestFrameworkExecutorTests
 {
     /// <summary>
-    /// xUnit v3 filters in the runner, after discovery. A filtered run still discovers the whole
-    /// assembly and selects fewer cases, which is what tells it apart from a run after tests were deleted.
+    /// xUnit v3 filters in the runner, after discovery. Only the cases the filter selected run, so only
+    /// they are recorded.
     /// </summary>
     [Fact]
-    public async Task AFilteredRun_CountsTheWholeAssemblyAsDiscoveredAndTheFilteredCasesAsSelected()
+    public async Task AFilteredRun_RecordsOnlyTheFilteredCases()
     {
-        int discovered = 0;
-        using ProbeRun everything = await ProbeRun.RunAsync(onMessage: m =>
-        {
-            if (m is ITestCaseStarting)
-                discovered++;
-        });
-
         using ProbeRun filtered = await ProbeRun.RunAsync(
             filter: testCase => testCase.TestClass?.TestClassName == typeof(RetryTests).FullName);
 
-        Assert.Equal(discovered, filtered.AssemblyStatistics.GetProperty("discoveredTestCases").GetInt32());
-        Assert.Equal(1, filtered.AssemblyStatistics.GetProperty("selectedTestCases").GetInt32());
         Assert.Single(filtered.Executions);
     }
 

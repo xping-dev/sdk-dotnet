@@ -14,11 +14,11 @@ namespace Xping.Sdk.NUnit.Tests;
 
 /// <summary>
 /// Global setup fixture for Xping SDK self-hosted testing.
-/// This fixture initializes Xping context before any tests run and flushes results after all tests complete.
+/// This fixture initializes Xping context before any tests run and writes the session after all tests complete.
 /// </summary>
 /// <remarks>
-/// This enables the NUnit adapter tests to upload their own test execution results to Xping Cloud,
-/// demonstrating the SDK's capabilities and providing real-world validation.
+/// This records the NUnit adapter tests' own executions to the local store, so the adapter is
+/// exercised on a real run.
 /// </remarks>
 [SetUpFixture]
 [SuppressMessage("Maintainability", "CA1515:Consider making public types internal")]
@@ -35,10 +35,9 @@ public class XpingTestSetup
     [OneTimeTearDown]
     public async Task AfterAllTests()
     {
-        // Not FinalizeAndShutdownAsync(), which user fixtures should call: it fails the process fast on a
-        // strict-mode network error. xUnit tests in this project share the static context and install
-        // strict-mode contexts aimed at an unreachable endpoint, and this teardown can run while one of
-        // them is live (see docs/internals/nunit-tests-shared-context-race.md). Here that would crash the test host.
+        // xUnit tests in this project share the static context, and this teardown can run while one of
+        // theirs is live (see docs/internals/nunit-tests-shared-context-race.md), so it finalizes and
+        // shuts down in two steps rather than through FinalizeAndShutdownAsync().
         try
         {
             await XpingContext.FinalizeAsync().ConfigureAwait(true);

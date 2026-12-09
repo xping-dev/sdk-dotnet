@@ -31,30 +31,12 @@ public sealed class XpingExecutorServicesTests : IAsyncLifetime
     // ---------------------------------------------------------------------------
 
     [Fact]
-    public void ExecutionTracker_ShouldNotBeNull()
-    {
-        XpingContext.Initialize(ScratchConfiguration());
-        var services = XpingContext.StartExecutorServices()!;
-
-        Assert.NotNull(services.ExecutionTracker);
-    }
-
-    [Fact]
     public void RetryDetector_ShouldNotBeNull()
     {
         XpingContext.Initialize(ScratchConfiguration());
         var services = XpingContext.StartExecutorServices()!;
 
         Assert.NotNull(services.RetryDetector);
-    }
-
-    [Fact]
-    public void IdentityGenerator_ShouldNotBeNull()
-    {
-        XpingContext.Initialize(ScratchConfiguration());
-        var services = XpingContext.StartExecutorServices()!;
-
-        Assert.NotNull(services.IdentityGenerator);
     }
 
     // ---------------------------------------------------------------------------
@@ -69,14 +51,10 @@ public sealed class XpingExecutorServicesTests : IAsyncLifetime
         var s1 = XpingContext.StartExecutorServices()!;
         var s2 = XpingContext.StartExecutorServices()!;
 
-        // All three services should be singleton-scoped within the host.
-        Assert.Same(s1.ExecutionTracker, s2.ExecutionTracker);
+        // Singleton-scoped within the host.
         Assert.Same(s1.RetryDetector, s2.RetryDetector);
-        Assert.Same(s1.IdentityGenerator, s2.IdentityGenerator);
     }
 
-    // LocalOnly for the same reason as XpingContextTests.ScratchConfiguration (#260): building the
-    // host from the ambient config picks up the pipeline's XPING_APIKEY and uploads to Xping Cloud.
-    private XpingConfiguration ScratchConfiguration() =>
-        new() { Mode = XpingMode.LocalOnly, LocalStorePath = _scratchStore };
+    // A store of its own, so a session written on shutdown never lands in the repository's .xping.
+    private XpingConfiguration ScratchConfiguration() => new() { LocalStorePath = _scratchStore };
 }

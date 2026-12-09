@@ -3,48 +3,29 @@
  * License: [MIT]
  */
 
-#pragma warning disable CA1515 // Consider making public types internal
-#pragma warning disable CA5394 // Do not use insecure randomness
-#pragma warning disable CA1001 // Types that own disposable fields should be disposable
-#pragma warning disable CA1024 // Use properties where appropriate
-#pragma warning disable IDE0055 // Fix formatting
-
-namespace Xping.Sdk.Benchmarks;
-
-using System;
-using System.Threading.Tasks;
 using BenchmarkDotNet.Attributes;
 using Microsoft.Extensions.Options;
 using Xping.Sdk.Core.Configuration;
-using Xping.Sdk.Core.Models.Builders;
-using Xping.Sdk.Core.Models.Executions;
 using Xping.Sdk.Core.Services.Collector;
 using Xping.Sdk.Core.Services.Collector.Internals;
+using Xping.Session.Models.Executions;
+
+namespace Xping.Sdk.Benchmarks;
 
 /// <summary>
 /// Benchmarks for end-to-end integration scenarios combining multiple SDK components.
-/// Tests realistic workflows: collection + drain cycle.
+/// Tests realistic workflows: build the execution, record it, drain the buffer.
 /// </summary>
 [MemoryDiagnoser]
 [ThreadingDiagnoser]
 public class IntegrationBenchmarks
 {
     private ITestExecutionCollector? _collector;
-    private XpingConfiguration? _config;
-    private readonly Random _random = new();
 
     [GlobalSetup]
     public void Setup()
     {
-        _config = new XpingConfiguration
-        {
-            Enabled = true,
-            ApiKey = "bench-test-key",
-            ProjectId = "bench-project",
-            BatchSize = 1000
-        };
-
-        _collector = new TestExecutionCollector(Options.Create(_config));
+        _collector = new TestExecutionCollector(Options.Create(new XpingConfiguration()));
     }
 
     [GlobalCleanup]
@@ -53,6 +34,9 @@ public class IntegrationBenchmarks
         _collector?.Dispose();
     }
 
+    private static TestExecution Test(string className, int i, TestOutcome outcome, int durationMs) =>
+        BenchmarkData.Execution(BenchmarkData.Identity(className, $"Test_{i}", 10 + i), outcome, durationMs);
+
     /// <summary>
     /// Baseline: Single test end-to-end (record + drain).
     /// Target: Should be minimal overhead beyond component benchmarks.
@@ -60,13 +44,7 @@ public class IntegrationBenchmarks
     [Benchmark]
     public void SingleTestEndToEnd()
     {
-        _collector!.RecordTest(new TestExecutionBuilder()
-            .WithTestName("Single Test")
-            .WithOutcome(TestOutcome.Passed)
-            .WithDuration(TimeSpan.FromMilliseconds(100))
-            .WithStartTime(DateTime.UtcNow.AddMilliseconds(-100))
-            .WithEndTime(DateTime.UtcNow)
-            .Build());
+        _collector!.RecordTest(Test("SingleTests", 0, TestOutcome.Passed, 100));
 
         _ = _collector!.Drain();
     }
@@ -80,13 +58,7 @@ public class IntegrationBenchmarks
     {
         for (int i = 0; i < 10; i++)
         {
-            _collector!.RecordTest(new TestExecutionBuilder()
-                .WithTestName($"Passing Test {i}")
-                .WithOutcome(TestOutcome.Passed)
-                .WithDuration(TimeSpan.FromMilliseconds(50))
-                .WithStartTime(DateTime.UtcNow.AddMilliseconds(-50))
-                .WithEndTime(DateTime.UtcNow)
-                .Build());
+            _collector!.RecordTest(Test("PassingTests", i, TestOutcome.Passed, 50));
         }
 
         _ = _collector!.Drain();
@@ -94,7 +66,7 @@ public class IntegrationBenchmarks
 
     /// <summary>
     /// Realistic mixed scenario: 20 tests with varied outcomes.
-    /// Validates: Handling different test states, error data serialization.
+    /// Validates: Handling different test states, failure details.
     /// </summary>
     [Benchmark]
     public void MixedOutcomeTests()
@@ -103,20 +75,7 @@ public class IntegrationBenchmarks
 
         for (int i = 0; i < 20; i++)
         {
-            var outcome = outcomes[i % 3];
-            var builder = new TestExecutionBuilder()
-                .WithTestName($"Mixed Test {i}")
-                .WithOutcome(outcome)
-                .WithDuration(TimeSpan.FromMilliseconds(_random.Next(10, 500)))
-                .WithStartTime(DateTime.UtcNow.AddMilliseconds(-100))
-                .WithEndTime(DateTime.UtcNow);
-
-            if (outcome == TestOutcome.Failed)
-            {
-                builder.WithException(null, "Test assertion failed", "   at Integration.Test.Method() in Test.cs:line 42");
-            }
-
-            _collector!.RecordTest(builder.Build());
+            _collector!.RecordTest(Test("MixedTests", i, outcomes[i % 3], 10 + (i * 25)));
         }
 
         _ = _collector!.Drain();
@@ -124,24 +83,14 @@ public class IntegrationBenchmarks
 
     /// <summary>
     /// Failure scenario: Tests with full error details (message + stack trace).
-    /// Validates: Error data overhead, large payload serialization.
+    /// Validates: Failure signature cost, large payloads.
     /// </summary>
     [Benchmark]
     public void FailedTestsWithStackTraces()
     {
         for (int i = 0; i < 10; i++)
         {
-            _collector!.RecordTest(new TestExecutionBuilder()
-                .WithTestName($"Failed Test {i}")
-                .WithOutcome(TestOutcome.Failed)
-                .WithDuration(TimeSpan.FromMilliseconds(75))
-                .WithStartTime(DateTime.UtcNow.AddMilliseconds(-75))
-                .WithEndTime(DateTime.UtcNow)
-                .WithException(null, "Expected value to be 42 but was 0",
-                    @"   at Integration.Test.AssertEquals(Int32 expected, Int32 actual) in Assert.cs:line 15
-   at Integration.Test.TestMethod() in Test.cs:line 42
-   at TestFramework.Runner.Execute() in Runner.cs:line 123")
-                .Build());
+            _collector!.RecordTest(Test("FailingTests", i, TestOutcome.Failed, 75));
         }
 
         _ = _collector!.Drain();
@@ -149,7 +98,7 @@ public class IntegrationBenchmarks
 
     /// <summary>
     /// Stress scenario: 100 tests in rapid succession.
-    /// Validates: Sustained throughput, no memory leaks, batch efficiency.
+    /// Validates: Sustained throughput, no memory leaks.
     /// </summary>
     [Benchmark]
     public void RapidTestExecution()
@@ -157,14 +106,7 @@ public class IntegrationBenchmarks
         for (int i = 0; i < 100; i++)
         {
             var outcome = i % 10 == 0 ? TestOutcome.Failed : TestOutcome.Passed;
-            var builder = new TestExecutionBuilder()
-                .WithTestName($"Rapid Test {i}")
-                .WithOutcome(outcome)
-                .WithDuration(TimeSpan.FromMilliseconds(_random.Next(5, 100)))
-                .WithStartTime(DateTime.UtcNow.AddMilliseconds(-50))
-                .WithEndTime(DateTime.UtcNow);
-
-            _collector!.RecordTest(builder.Build());
+            _collector!.RecordTest(Test("RapidTests", i, outcome, 5 + i));
         }
 
         _ = _collector!.Drain();

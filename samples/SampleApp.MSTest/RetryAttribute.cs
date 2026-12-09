@@ -3,6 +3,8 @@
  * License: [MIT]
  */
 
+using System.Runtime.CompilerServices;
+
 namespace SampleApp.MSTest;
 
 /// <summary>
@@ -11,13 +13,11 @@ namespace SampleApp.MSTest;
 /// </summary>
 /// <remarks>
 /// <para>
-/// MSTest 3.7 ships no retry attribute, so this is the community pattern every MSTest retry helper
-/// follows: derive from <see cref="TestMethodAttribute"/> and call <c>base.Execute</c> again for
-/// each attempt. It is also the shape MSTest's own <c>[Retry]</c> takes from 3.8 onwards.
+/// The community pattern MSTest retry helpers follow: derive from <see cref="TestMethodAttribute"/>
+/// and call <c>base.ExecuteAsync</c> again for each attempt.
 /// </para>
 /// <para>
-/// Each <c>base.Execute</c> call goes through <see cref="ITestMethod.Invoke"/>, which builds a fresh
-/// test class instance and runs the full <c>[TestInitialize]</c> → method → <c>[TestCleanup]</c>
+/// Each <c>base.ExecuteAsync</c> call builds a fresh test class instance and runs the full <c>[TestInitialize]</c> → method → <c>[TestCleanup]</c>
 /// lifecycle. That is what lets Xping observe every attempt: <c>XpingTestBase</c> records one
 /// execution per attempt, numbered in order, so an attempt that failed before a later one passed is
 /// still visible in the session even though the build stays green.
@@ -30,7 +30,15 @@ public sealed class RetryAttribute : TestMethodAttribute
     /// Initializes a new instance of the <see cref="RetryAttribute"/> class.
     /// </summary>
     /// <param name="maxRetries">The maximum number of attempts, including the first one.</param>
-    public RetryAttribute(int maxRetries) => MaxRetries = maxRetries;
+    /// <param name="callerFilePath">Filled in by the compiler: the test's file, which MSTest 4 reports as its source.</param>
+    /// <param name="callerLineNumber">Filled in by the compiler: the test's line.</param>
+#pragma warning disable CA1019 // The caller info is MSTest's to read through the base class, not this attribute's to expose.
+    public RetryAttribute(
+        int maxRetries,
+        [CallerFilePath] string callerFilePath = "",
+        [CallerLineNumber] int callerLineNumber = -1)
+        : base(callerFilePath, callerLineNumber) => MaxRetries = maxRetries;
+#pragma warning restore CA1019
 
     /// <summary>
     /// Gets the maximum number of attempts, including the first one.
@@ -38,13 +46,13 @@ public sealed class RetryAttribute : TestMethodAttribute
     public int MaxRetries { get; }
 
     /// <inheritdoc/>
-    public override TestResult[] Execute(ITestMethod testMethod)
+    public override async Task<TestResult[]> ExecuteAsync(ITestMethod testMethod)
     {
-        TestResult[] results = base.Execute(testMethod);
+        TestResult[] results = await base.ExecuteAsync(testMethod).ConfigureAwait(false);
 
         for (int attempt = 1; attempt < MaxRetries && HasFailed(results); attempt++)
         {
-            results = base.Execute(testMethod);
+            results = await base.ExecuteAsync(testMethod).ConfigureAwait(false);
         }
 
         return results;

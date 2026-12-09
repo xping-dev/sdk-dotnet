@@ -1,7 +1,7 @@
 # Xping.Sdk.NUnit
 
 NUnit adapter for the Xping SDK, for NUnit 3.14 or later. It records each test execution to the
-local store and, with an API key, uploads it to Xping Cloud. The test project must target .NET
+local store, which the `xping` CLI reads. It makes no network calls. The test project must target .NET
 Framework 4.6.2 or later, or .NET 8 or later.
 
 ## Installation
@@ -37,15 +37,16 @@ public class XpingSetup
 - `[assembly: XpingTrack]` tracks every test in the assembly. To track less, put `[XpingTrack]` on
   a test class or a test method instead.
 - The setup fixture has no namespace, so it runs once for the whole assembly.
-- `FinalizeAndShutdownAsync` ends the session, writes it to the local store and uploads what is
-  left. Without the `[OneTimeTearDown]` method, the session never ends: the local store gets
-  nothing, and Xping Cloud gets only the batches the SDK uploaded during the run.
+- `FinalizeAndShutdownAsync` ends the session and writes it to the local store. Without the
+  `[OneTimeTearDown]` method, the session never ends and nothing is written. It never throws: a
+  session that can't be written is logged, and your run's result stands.
 
-When you run `dotnet test` in a terminal, the SDK prints a line when the session starts, and with
-an API key one line for each upload that Xping Cloud accepts:
+When you run `dotnet test` in a terminal, the SDK prints a line when the session starts, and one
+when it writes the session:
 
 ```
-[Xping 17:28:04 INF] Initialized in local-only mode. SessionId: "6bec32b0-922b-4b9b-bcb9-fb4e1056180f", Environment: Default. No API key configured - results stay on this machine.
+[Xping 17:28:04 INF] Initialized. SessionId: "6bec32b0-922b-4b9b-bcb9-fb4e1056180f"
+[Xping 17:28:07 INF] Recorded 12 executions (11 passed, 1 failed) in 2.9s. Session written to /repo/.xping.
 ```
 
 When the output goes to a file or a pipe, for example in a CI log, `dotnet test` shows these lines
@@ -87,11 +88,14 @@ and pass `--report-trx`.
   for that test. Use `[CancelAfter]` instead. See
   [Known limitations](https://docs.xping.io/sdk/troubleshooting/known-limitations.html#nunits-blocking-timeout-is-not-tracked).
 
-- The duration, the start and end times, and the error message and stack trace of a failure. The
-  stack trace text is uploaded only with `UploadStackTraces`.
-- Each `[TestCase]` as a separate test, with its arguments
-- `[Category]` values as categories, `[Description]` as the description, and `[Author]` as an
-  `author:` tag
+- The duration and start time, and for a failure the exception type, the error message, the stack
+  trace and where it failed (test body, setup, teardown or a fixture).
+- The test's name: the method's declaring class and name, with `+` between nested classes. An
+  inherited test is named on the class that declares it, and the class it ran on is kept too.
+- Each `[TestCase]` as a separate case of the test, told apart by its arguments
+- The assembly, and the target framework from the build's output folder (`bin/Release/net8.0`)
+- The source file and line of the test method, relative to the repository root
+- A `[CancelAfter]` or `[Timeout]` budget
 - A fingerprint pinned with `[XpingFingerprint("...")]`, which keeps a test's history when you
   rename it
 
@@ -99,29 +103,22 @@ NUnit skips a test with `[Ignore]` before it runs, so the SDK does not record it
 
 ## Configuration
 
-Without an API key, the SDK runs in local-only mode: it writes every run to `.xping/` in your
-repository and makes no network calls. Read the history with the `xping` CLI
-([xping-dev/xping](https://github.com/xping-dev/xping)).
+The SDK writes every run to `.xping/` at the root of your repository and makes no network calls.
+Read the history with the `xping` CLI ([xping-dev/xping](https://github.com/xping-dev/xping)).
 
-To upload to Xping Cloud, create a key under **Settings → API keys**, with only the Upload scope,
-and set it as an environment variable:
-
-```bash
-export XPING_APIKEY="your-api-key"
-```
-
-Do not put the key in `appsettings.json`: that file is committed and copied into the build output.
-Other settings can go in the `"Xping"` section of `appsettings.json`, or in `XPING_*` environment
-variables, which win over the file. See the
+Settings go in the `"Xping"` section of `appsettings.json`, or in `XPING_*` environment variables,
+which win over the file: `Enabled`, `LogLevel`, `StrictMode` and `LocalStorePath`
+(`XPING_LOCAL_STORE`). See the
 [Configuration reference](https://docs.xping.io/sdk/configuration/configuration-reference.html).
 
 To build the configuration in code, pass it to `Initialize` in the setup fixture:
 
 ```csharp
+using Microsoft.Extensions.Logging;
 using Xping.Sdk.Core.Configuration;
 
 [OneTimeSetUp]
-public void BeforeAllTests() => XpingContext.Initialize(new XpingConfiguration { BatchSize = 200 });
+public void BeforeAllTests() => XpingContext.Initialize(new XpingConfiguration { LogLevel = LogLevel.Debug });
 ```
 
 `XPING_*` environment variables still win over the values you pass. With a configuration object,
@@ -131,11 +128,8 @@ runs. `ShutdownAsync()` forgets it.
 
 ## Error handling
 
-An SDK failure is logged, and the tests run as usual. In `StrictMode`, a failed upload fails the
-run. NUnit reports an exception from `[OneTimeTearDown]` only as a warning and exits with code 0,
-so on vstest the SDK ends the test process about two seconds later, after every result has reached
-`dotnet test`. On Microsoft.Testing.Platform, it sets exit code 1 after the platform writes its
-reports.
+An SDK failure is logged, and the tests run as usual. In `StrictMode`, an invalid configuration or
+an SDK that can't start stops the run instead. A session that can't be written never fails the run.
 
 ## Known limitations
 

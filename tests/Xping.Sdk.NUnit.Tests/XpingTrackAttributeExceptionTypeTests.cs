@@ -6,7 +6,7 @@
 namespace Xping.Sdk.NUnit.Tests;
 
 using global::NUnit.Framework.Interfaces;
-using Xping.Sdk.Core.Models.Executions;
+using Xping.Session.Models.Executions;
 using Xunit;
 
 /// <summary>

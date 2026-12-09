@@ -12,10 +12,12 @@ using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
-using System.Text.Json;
 using System.Threading.Tasks;
 using System.Xml.Linq;
 using FluentAssertions;
+using Xping.Session.Models;
+using Xping.Session.Models.Executions;
+using Xping.Session.Serialization;
 
 /// <summary>
 /// How a sample's tests are run.
@@ -46,9 +48,8 @@ internal sealed class SampleRunner : IDisposable
     /// </summary>
     public const string Collection = "Sample runs";
 
-    /// <summary>Settings for a run that records to the local store and uploads nothing.</summary>
-    public static IReadOnlyDictionary<string, string> LocalOnly { get; } =
-        new Dictionary<string, string> { ["XPING_MODE"] = "LocalOnly" };
+    /// <summary>No Xping settings beyond the scratch store every run gets.</summary>
+    public static IReadOnlyDictionary<string, string> Defaults { get; } = new Dictionary<string, string>();
 
     private static readonly TimeSpan RunTimeout = TimeSpan.FromMinutes(5);
 
@@ -214,16 +215,30 @@ internal sealed class SampleRunner : IDisposable
         return (process.ExitCode, await stdout.ConfigureAwait(true) + await stderr.ConfigureAwait(true));
     }
 
-    /// <summary>The single session the run wrote to the local store.</summary>
-    public JsonElement ReadStoredSession()
+    /// <summary>
+    /// The single session the run wrote to the local store, read as the CLI reads it: it must be a
+    /// lossless session of the current schema.
+    /// </summary>
+    public TestSession ReadStoredSession()
     {
         string session = Directory.GetFiles(Path.Combine(StorePath, "sessions"), "*.json.gz")
             .Should().ContainSingle().Subject;
 
         using var gzip = new GZipStream(File.OpenRead(session), CompressionMode.Decompress);
-        using JsonDocument document = JsonDocument.Parse(gzip);
-        return document.RootElement.Clone();
+        using var reader = new StreamReader(gzip);
+        SessionReadResult read = SessionDocument.Read(reader.ReadToEnd());
+        read.IsLossless.Should().BeTrue("the SDK writes the current schema. Skipped: {0}", string.Join(", ", read.Skipped));
+        return read.Session;
     }
+
+    /// <summary>The executions of the stored session by method name.</summary>
+    /// <remarks>By the declaring name, not the display name, which MSTest takes from <c>[TestMethod("…")]</c>.</remarks>
+    public Dictionary<string, TestExecution> ReadStoredExecutions() =>
+        ReadStoredSession().Executions.ToDictionary(MethodName, StringComparer.Ordinal);
+
+    /// <summary>The method name: what follows the last dot of the declaring name.</summary>
+    public static string MethodName(TestExecution execution) =>
+        execution.Identity.FullyQualifiedName.Substring(execution.Identity.FullyQualifiedName.LastIndexOf('.') + 1);
 
     /// <summary>The number of sessions in the local store; none when the run never created it.</summary>
     public int StoredSessionCount()

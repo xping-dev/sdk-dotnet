@@ -1,61 +1,51 @@
 # Xping SDK Configuration
 
-This directory contains sample configuration files for the Xping SDK.
+This directory contains a sample configuration file for the Xping SDK.
+
+The SDK has four settings. It writes each run to the local store and makes no network calls, so
+there is nothing to connect to and no key to keep secret.
 
 ## Configuration via appsettings.json
 
 ```json
 {
   "Xping": {
-    "ApiKey": "your-api-key-here",
-    "ProjectId": "your-project-id-here",
-    "ApiEndpoint": "https://upload.xping.io/v1",
-    "BatchSize": 100,
-    "FlushInterval": "00:00:30",
-    "Environment": "Staging",
     "Enabled": true,
-    "UploadStackTraces": false,
-    "EnableCompression": true,
-    "EnableOfflineQueue": true,
-    "MaxRetries": 3,
-    "RetryDelay": "00:00:02",
-    "UploadTimeout": "00:00:30"
+    "LogLevel": "Information",
+    "StrictMode": false,
+    "LocalStorePath": ".xping"
   }
 }
 ```
 
 ## Configuration via Environment Variables
 
-All configuration values can be set via environment variables with the `XPING_` prefix:
+Each setting has an `XPING_` variable:
 
 ```bash
-export XPING_APIKEY="your-api-key"
-export XPING_PROJECTID="your-project-id"
-export XPING_BATCHSIZE="200"
-export XPING_ENVIRONMENT="Production"
 export XPING_ENABLED="true"
+export XPING_LOGLEVEL="Debug"
+export XPING_STRICTMODE="true"
+export XPING_LOCAL_STORE="/tmp/xping-scratch"
 ```
 
 ## Configuration via Code (Programmatic)
 
 ```csharp
+using Microsoft.Extensions.Logging;
 using Xping.Sdk.Core.Configuration;
 
 // Using the builder pattern
 var config = new XpingConfigurationBuilder()
-    .WithApiKey("your-api-key")
-    .WithProjectId("your-project-id")
-    .WithBatchSize(200)
-    .WithEnvironment("Production")
+    .WithLogLevel(LogLevel.Debug)
+    .WithLocalStorePath("/tmp/xping-scratch")
     .Build();
 
 // Direct instantiation
 var config = new XpingConfiguration
 {
-    ApiKey = "your-api-key",
-    ProjectId = "your-project-id",
-    BatchSize = 200,
-    Environment = "Production"
+    LogLevel = LogLevel.Debug,
+    LocalStorePath = "/tmp/xping-scratch",
 };
 ```
 
@@ -66,71 +56,32 @@ Configuration sources are loaded in the following order (later sources override 
 1. Default values (lowest priority)
 2. appsettings.json
 3. appsettings.{Environment}.json
-4. Environment variables (highest priority)
+4. `Xping__*` environment variables
+5. `XPING_*` environment variables (highest priority)
 
-## Required Configuration
-
-Only one value is **required** to connect to Xping Cloud:
-
-- `ApiKey` - Your Xping API key
-
-`ProjectId` is optional. Leave it unset and Xping names the project after each test assembly,
-creating one project per test project. Set it to pin every assembly in the run to a single project.
+A configuration passed in code is also overridden by the `XPING_*` variables, so a pipeline can
+change it without a code change.
 
 ## Configuration Reference
 
-### API Configuration
-
-- **ApiEndpoint** (string): The Xping API endpoint URL
-  - Default: `"https://upload.xping.io/v1"`
-  
-- **ApiKey** (string): Your API key for authentication
-  - **Required**
-  
-- **ProjectId** (string): Pins every test assembly in the run to this one project
-  - Optional — omit for one project per test assembly
-
-### Batch Configuration
-
-- **BatchSize** (int): Number of test executions to batch before uploading
-  - Default: `100`
-  - Valid range: 1-1000
-  
-- **FlushInterval** (TimeSpan): Time interval for automatic batch uploads
-  - Default: `00:00:30` (30 seconds)
-
-### Environment Configuration
-
-- **Environment** (string): The deployed environment the tests target (e.g. "Staging", "Production").
-  Not a label for where the suite ran - CI and local runs of one suite share an environment.
-  - Default: `"Default"`
-
-### Feature Flags
-
-- **Enabled** (bool): Enable/disable the SDK
+- **Enabled** (bool): Turns recording on or off.
   - Default: `true`
-  
-- **UploadStackTraces** (bool): Upload failed tests' stack traces to Xping Cloud
+  - Variable: `XPING_ENABLED`
+
+- **LogLevel** (LogLevel): The lowest level of SDK message written to the console. `Debug` shows
+  why a session was not written; `None` silences the SDK.
+  - Default: `Information`
+  - Variable: `XPING_LOGLEVEL`
+
+- **StrictMode** (bool): When `true`, an invalid configuration or an SDK that can't start fails the
+  run. When `false`, the error is logged and the tests run untracked. A session that can't be
+  written never fails the run, strict or not.
   - Default: `false`
-  
-- **EnableCompression** (bool): Enable compression for uploads
-  - Default: `true`
-  
-- **EnableOfflineQueue** (bool): Queue test executions when offline
-  - Default: `true`
+  - Variable: `XPING_STRICTMODE`
 
-### Retry Configuration
-
-- **MaxRetries** (int): Maximum number of retry attempts
-  - Default: `3`
-  - Valid range: 0-10
-  
-- **RetryDelay** (TimeSpan): Delay between retry attempts
-  - Default: `00:00:02` (2 seconds)
-  - Valid range: `00:00:00` to `1.00:00:00` (1 day)
-
-### Timeout Configuration
-
-- **UploadTimeout** (TimeSpan): Timeout for a single upload attempt
-  - Default: `00:00:30` (30 seconds)
-  - Valid range: `00:00:01` (1 second) to `1.00:00:00` (1 day)
+- **LocalStorePath** (string): The directory sessions are written to. A relative path is read from
+  the repository root. Set it to keep a run out of the shared history.
+  - Default: `.xping/` at the repository root (the nearest `.git`, else the nearest `*.sln` or
+    `*.slnx`), falling back to a folder under the user's local application data when that root is
+    not writable.
+  - Variable: `XPING_LOCAL_STORE`, which the `xping` CLI reads too.

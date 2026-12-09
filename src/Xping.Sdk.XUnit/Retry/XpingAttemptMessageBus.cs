@@ -4,7 +4,7 @@
  */
 
 using System.Diagnostics;
-using Xping.Sdk.Core.Models.Executions;
+using Xping.Session.Models.Executions;
 using Xunit.Abstractions;
 using Xunit.Sdk;
 
@@ -65,7 +65,6 @@ internal sealed class XpingAttemptMessageBus(
                     testPassed.Test,
                     TestOutcome.Passed,
                     XpingMessageSink.CalculateDuration(testPassed.ExecutionTime),
-                    testPassed.Output,
                     exceptionType: null,
                     errorMessage: null,
                     stackTrace: null);
@@ -81,9 +80,8 @@ internal sealed class XpingAttemptMessageBus(
                     TestOutcome.Skipped,
                     // xUnit hardcodes ExecutionTime to 0 for skipped tests, so measure it here instead.
                     XpingMessageSink.CalculateDuration(_startTimestamp, Stopwatch.GetTimestamp()),
-                    output: string.Empty,
                     exceptionType: null,
-                    errorMessage: $"Test skipped: {testSkipped.Reason}",
+                    errorMessage: null,
                     stackTrace: null);
                 break;
         }
@@ -102,7 +100,6 @@ internal sealed class XpingAttemptMessageBus(
             testFailed.Test,
             outcome,
             XpingMessageSink.CalculateDuration(testFailed.ExecutionTime),
-            testFailed.Output,
             exceptionType,
             errorMessage: string.Join(Environment.NewLine, testFailed.Messages ?? []),
             stackTrace: string.Join(Environment.NewLine, testFailed.StackTraces ?? []));
@@ -116,7 +113,6 @@ internal sealed class XpingAttemptMessageBus(
         ITest test,
         TestOutcome outcome,
         TimeSpan duration,
-        string output,
         string? exceptionType,
         string? errorMessage,
         string? stackTrace) =>
@@ -125,7 +121,6 @@ internal sealed class XpingAttemptMessageBus(
             outcome,
             _startTime,
             duration,
-            output,
             exceptionType,
             errorMessage,
             stackTrace,

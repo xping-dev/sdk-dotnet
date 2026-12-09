@@ -3,7 +3,7 @@
  * License: [MIT]
  */
 
-using Xping.Sdk.Core.Services.Statistics;
+using Xping.Sdk.Core.Services.Sessions;
 using Xunit.Sdk;
 using Xunit.v3;
 
@@ -14,8 +14,7 @@ namespace Xping.Sdk.XUnit.V3;
 /// </summary>
 internal sealed class XpingTestFrameworkExecutor(
     IXunitTestAssembly testAssembly,
-    XpingExecutorServices services,
-    TestCaseCensus census) : XunitTestFrameworkExecutor(testAssembly)
+    XpingExecutorServices services) : XunitTestFrameworkExecutor(testAssembly)
 {
     /// <inheritdoc/>
     public override ValueTask RunTestCases(
@@ -24,35 +23,17 @@ internal sealed class XpingTestFrameworkExecutor(
         ITestFrameworkExecutionOptions executionOptions,
         CancellationToken cancellationToken)
     {
-        string assemblyName = TestAssembly.Assembly.GetName().Name ?? string.Empty;
-        RecordSelection(assemblyName, testCases.Count);
+        TestBinary binary = TestBinary.Of(TestAssembly.Assembly, TestAssembly.AssemblyPath);
+        XpingContext.SetTestBinary(binary);
 
-        var trackingSink = new XpingMessageSink(
-            executionMessageSink,
-            testCases,
-            services.ExecutionTracker,
-            services.RetryDetector,
-            services.IdentityGenerator,
-            assemblyName);
+        // Delivers each test's messages on its own flow, where TestContext names the running test and
+        // its real arguments; xUnit's default reporter thread has neither (Spec 061 §4).
+        // The key xunit.v3.runner.common's SetSynchronousMessageReporting writes; that package is the
+        // runner's, not an extension's, so it is set by name.
+        executionOptions.SetValue<bool?>("xunit.execution.SynchronousMessageReporting", true);
+
+        var trackingSink = new XpingMessageSink(executionMessageSink, testCases, services.RetryDetector, binary);
 
         return base.RunTestCases(testCases, trackingSink, executionOptions, cancellationToken);
-    }
-
-    /// <summary>
-    /// Adds a selection to the census and reports it with the discovery that preceded it.
-    /// </summary>
-    /// <remarks>
-    /// On Microsoft.Testing.Platform the runner discovers the whole assembly in this process and filters
-    /// it before running, so the census already holds the pre-filter count. Under vstest discovery runs
-    /// in a process of its own, and the selection is reported alone.
-    /// </remarks>
-    private void RecordSelection(string assemblyName, int selected)
-    {
-        if (assemblyName.Length == 0)
-            return;
-
-        census.AddSelected(selected);
-
-        services.StatisticsAccumulator.RecordTestCases(assemblyName, census.Discovered, census.Selected);
     }
 }

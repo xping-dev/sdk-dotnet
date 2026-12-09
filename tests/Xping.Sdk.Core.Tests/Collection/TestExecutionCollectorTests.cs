@@ -4,10 +4,10 @@
  */
 
 using Xping.Sdk.Core.Configuration;
-using Xping.Sdk.Core.Models.Builders;
-using Xping.Sdk.Core.Models.Executions;
 using Xping.Sdk.Core.Services.Collector;
 using Xping.Sdk.Core.Tests.Helpers;
+using Xping.Session.Models.Builders;
+using Xping.Session.Models.Executions;
 
 namespace Xping.Sdk.Core.Tests.Collection;
 
@@ -20,9 +20,9 @@ public sealed class TestExecutionCollectorTests
     private static ITestExecutionCollector BuildCollector(Action<XpingConfiguration>? configure = null)
         => ServiceHelper.BuildCollector(configure);
 
-    private static TestExecution BuildExecution(string testName = "SomeTest")
+    private static TestExecution BuildExecution(string testName = "Tests.SomeTest")
         => new TestExecutionBuilder()
-            .WithTestName(testName)
+            .WithIdentity(new TestIdentityBuilder().WithFullyQualifiedName(testName).Build())
             .WithOutcome(TestOutcome.Passed)
             .Build();
 
@@ -42,8 +42,7 @@ public sealed class TestExecutionCollectorTests
         var drained = collector.Drain();
 
         // Assert
-        Assert.Single(drained);
-        Assert.Equal(execution.ExecutionId, drained[0].ExecutionId);
+        Assert.Same(execution, Assert.Single(drained));
     }
 
     [Fact]
@@ -96,38 +95,6 @@ public sealed class TestExecutionCollectorTests
         Assert.Equal(5, collector.Drain().Count);
     }
 
-    [Fact]
-    public void RecordTest_ShouldFireBufferFull_WhenBatchSizeReached()
-    {
-        // Arrange
-        using var collector = BuildCollector(o => o.BatchSize = 3);
-        bool fired = false;
-        collector.BufferFull += (_, _) => fired = true;
-
-        // Act — add exactly BatchSize items
-        for (int i = 0; i < 3; i++)
-            collector.RecordTest(BuildExecution($"Test{i}"));
-
-        // Assert
-        Assert.True(fired);
-    }
-
-    [Fact]
-    public void RecordTest_ShouldNotFireBufferFull_WhenBelowBatchSize()
-    {
-        // Arrange
-        using var collector = BuildCollector(o => o.BatchSize = 10);
-        bool fired = false;
-        collector.BufferFull += (_, _) => fired = true;
-
-        // Act — add fewer than BatchSize items
-        for (int i = 0; i < 5; i++)
-            collector.RecordTest(BuildExecution($"Test{i}"));
-
-        // Assert
-        Assert.False(fired);
-    }
-
     // ---------------------------------------------------------------------------
     // Drain
     // ---------------------------------------------------------------------------
@@ -161,19 +128,21 @@ public sealed class TestExecutionCollectorTests
     }
 
     [Fact]
-    public void Drain_ShouldReturnAtMostBatchSize_Items()
+    public void Drain_ShouldReturnEveryExecutionInTheOrderRecorded()
     {
         // Arrange
-        using var collector = BuildCollector(o => o.BatchSize = 3);
+        using var collector = BuildCollector();
 
-        for (int i = 0; i < 10; i++)
-            collector.RecordTest(BuildExecution($"Test{i}"));
+        for (int i = 0; i < 1500; i++)
+            collector.RecordTest(BuildExecution($"Tests.Test{i}"));
 
         // Act
         var drained = collector.Drain();
 
         // Assert
-        Assert.Equal(3, drained.Count);
+        Assert.Equal(
+            Enumerable.Range(0, 1500).Select(i => $"Tests.Test{i}"),
+            drained.Select(e => e.Identity.FullyQualifiedName));
     }
 
     [Fact]
@@ -200,7 +169,7 @@ public sealed class TestExecutionCollectorTests
     public async Task GetStatsAsync_ShouldReflectRecordedCount()
     {
         // Arrange
-        using var collector = BuildCollector(o => o.BatchSize = 100);
+        using var collector = BuildCollector();
 
         for (int i = 0; i < 4; i++)
             collector.RecordTest(BuildExecution($"Test{i}"));
@@ -217,7 +186,7 @@ public sealed class TestExecutionCollectorTests
     public async Task GetStatsAsync_ShouldReflectDecreasedBufferCount_AfterDrain()
     {
         // Arrange
-        using var collector = BuildCollector(o => o.BatchSize = 100);
+        using var collector = BuildCollector();
 
         for (int i = 0; i < 3; i++)
             collector.RecordTest(BuildExecution($"Test{i}"));

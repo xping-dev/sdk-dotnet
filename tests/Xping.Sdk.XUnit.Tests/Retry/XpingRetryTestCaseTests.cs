@@ -4,14 +4,10 @@
  */
 
 using System.Diagnostics.CodeAnalysis;
-using Microsoft.Extensions.DependencyInjection;
 using Moq;
-using Xping.Sdk.Core.Extensions;
-using Xping.Sdk.Core.Models.Executions;
-using Xping.Sdk.Core.Services.Collector;
-using Xping.Sdk.Core.Services.Identity;
-using Xping.Sdk.Core.Services.Retry;
+using Xping.Sdk.Core.Services.Sessions;
 using Xping.Sdk.XUnit.Retry;
+using Xping.Session.Models.Executions;
 using xRetry;
 using Xunit.Abstractions;
 using Xunit.Sdk;
@@ -29,9 +25,7 @@ namespace Xping.Sdk.XUnit.Tests.Retry;
 [Collection("XpingContext")]
 public sealed class XpingRetryTestCaseTests : IAsyncLifetime
 {
-    // Keep the shared XpingContext singleton shut down: the sink records every execution it builds
-    // through XpingContext.RecordTest, and a live session would collect these fakes and try to upload
-    // them. Everything asserted here is captured before that call.
+    // Keep the shared XpingContext singleton shut down, as every test in the collection does.
     public Task InitializeAsync() => XpingContext.ShutdownAsync().AsTask();
 
     public Task DisposeAsync() => XpingContext.ShutdownAsync().AsTask();
@@ -41,7 +35,7 @@ public sealed class XpingRetryTestCaseTests : IAsyncLifetime
     {
         // Arrange
         RetryFixture.Reset(failuresBeforePass: 1);
-        (XpingMessageSink sink, RecordingExecutionTracker tracker, RecordingIdentityGenerator identity) = CreateSink();
+        (XpingMessageSink sink, RecordedExecutions recorded) = CreateSink();
         using RetryTestCase retryCase = CreateRetryTestCase(nameof(RetryFixture.FailsThenPasses), maxRetries: 3);
 
         XpingRetryTestCase? wrapped = XpingRetryTestCase.TryWrap(retryCase, sink);
@@ -52,11 +46,12 @@ public sealed class XpingRetryTestCaseTests : IAsyncLifetime
 
         // Assert — both attempts were recorded, in order, with their own outcomes
         Assert.Equal(2, RetryFixture.Invocations);
-        Assert.Equal([(1, TestOutcome.Failed), (2, TestOutcome.Passed)], tracker.Attempts);
+        Assert.Equal([(1, TestOutcome.Failed), (2, TestOutcome.Passed)], recorded.Attempts);
 
         // The failure the retry hid is preserved rather than lost with the discarded attempt
-        Assert.Contains(identity.ErrorMessages, message => message?.Contains("first attempt fails", StringComparison.Ordinal) == true);
-        Assert.Contains(identity.StackTraces, stackTrace => !string.IsNullOrWhiteSpace(stackTrace));
+        TestExecution first = recorded.Executions[0];
+        Assert.Contains("first attempt fails", first.Failure!.Message, StringComparison.Ordinal);
+        Assert.False(string.IsNullOrWhiteSpace(first.Failure.StackTrace));
 
         // xRetry still owns the outcome: the runner is told the test passed
         Assert.Equal(0, summary.Failed);
@@ -65,20 +60,22 @@ public sealed class XpingRetryTestCaseTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task RunAsync_RetriedTest_ReusesSuitePositionOfFirstAttempt()
+    public async Task RunAsync_RetriedTest_RecordsTheRetryAsAFrameworkRetryOfTheSameTest()
     {
         // Arrange
         RetryFixture.Reset(failuresBeforePass: 1);
-        (XpingMessageSink sink, RecordingExecutionTracker tracker, _) = CreateSink();
+        (XpingMessageSink sink, RecordedExecutions recorded) = CreateSink();
         using RetryTestCase retryCase = CreateRetryTestCase(nameof(RetryFixture.FailsThenPasses), maxRetries: 3);
 
         // Act
         await RunAsync(XpingRetryTestCase.TryWrap(retryCase, sink)!);
 
-        // Assert — a retried test must not consume two positions in the suite
-        Assert.Equal(2, tracker.Records.Count);
-        Assert.Equal(tracker.Records[0].PositionInSuite, tracker.Records[1].PositionInSuite);
-        Assert.Equal(tracker.Records[0].GlobalPosition, tracker.Records[1].GlobalPosition);
+        // Assert — one test, two attempts: the second says which attribute retried it
+        Assert.Equal(2, recorded.Executions.Count);
+        Assert.Equal(recorded.Executions[0].Identity.Key, recorded.Executions[1].Identity.Key);
+        Assert.Equal(AttemptOrigin.Initial, recorded.Executions[0].Attempt.Origin);
+        Assert.Equal(AttemptOrigin.FrameworkRetry, recorded.Executions[1].Attempt.Origin);
+        Assert.Equal("RetryFact", recorded.Executions[1].Attempt.RetryAttribute);
     }
 
     [Fact]
@@ -86,14 +83,14 @@ public sealed class XpingRetryTestCaseTests : IAsyncLifetime
     {
         // Arrange
         RetryFixture.Reset(failuresBeforePass: int.MaxValue);
-        (XpingMessageSink sink, RecordingExecutionTracker tracker, _) = CreateSink();
+        (XpingMessageSink sink, RecordedExecutions recorded) = CreateSink();
         using RetryTestCase retryCase = CreateRetryTestCase(nameof(RetryFixture.FailsThenPasses), maxRetries: 2);
 
         // Act
         (RunSummary summary, RecordingMessageBus bus) = await RunAsync(XpingRetryTestCase.TryWrap(retryCase, sink)!);
 
         // Assert
-        Assert.Equal([(1, TestOutcome.Failed), (2, TestOutcome.Failed)], tracker.Attempts);
+        Assert.Equal([(1, TestOutcome.Failed), (2, TestOutcome.Failed)], recorded.Attempts);
         Assert.Equal(1, summary.Failed);
         Assert.Single(bus.Messages.OfType<ITestFailed>());
     }
@@ -103,14 +100,14 @@ public sealed class XpingRetryTestCaseTests : IAsyncLifetime
     {
         // Arrange
         RetryFixture.Reset(failuresBeforePass: 0);
-        (XpingMessageSink sink, RecordingExecutionTracker tracker, _) = CreateSink();
+        (XpingMessageSink sink, RecordedExecutions recorded) = CreateSink();
         using RetryTestCase retryCase = CreateRetryTestCase(nameof(RetryFixture.FailsThenPasses), maxRetries: 3);
 
         // Act
         (RunSummary summary, _) = await RunAsync(XpingRetryTestCase.TryWrap(retryCase, sink)!);
 
         // Assert — a test that never needed a retry looks exactly as it did before
-        Assert.Equal([(1, TestOutcome.Passed)], tracker.Attempts);
+        Assert.Equal([(1, TestOutcome.Passed)], recorded.Attempts);
         Assert.Equal(0, summary.Failed);
     }
 
@@ -120,7 +117,7 @@ public sealed class XpingRetryTestCaseTests : IAsyncLifetime
         // A theory whose data is enumerated at run time is run by a different xUnit runner, so the
         // attempt delegate has to pick the matching one or the data is never resolved.
         RetryFixture.Reset(failuresBeforePass: 1);
-        (XpingMessageSink sink, RecordingExecutionTracker tracker, _) = CreateSink();
+        (XpingMessageSink sink, RecordedExecutions recorded) = CreateSink();
         using RetryTheoryDiscoveryAtRuntimeCase theoryCase = new(
             Mock.Of<IMessageSink>(),
             TestMethodDisplay.ClassAndMethod,
@@ -134,7 +131,7 @@ public sealed class XpingRetryTestCaseTests : IAsyncLifetime
         (RunSummary summary, _) = await RunAsync(XpingRetryTestCase.TryWrap(theoryCase, sink)!);
 
         // Assert
-        Assert.Equal([(1, TestOutcome.Failed), (2, TestOutcome.Passed)], tracker.Attempts);
+        Assert.Equal([(1, TestOutcome.Failed), (2, TestOutcome.Passed)], recorded.Attempts);
         Assert.Equal(0, summary.Failed);
     }
 
@@ -142,7 +139,7 @@ public sealed class XpingRetryTestCaseTests : IAsyncLifetime
     public void TryWrap_NonRetryTestCase_ReturnsNull()
     {
         // Arrange
-        (XpingMessageSink sink, _, _) = CreateSink();
+        (XpingMessageSink sink, _) = CreateSink();
         using var testCase = new XunitTestCase(
             Mock.Of<IMessageSink>(),
             TestMethodDisplay.ClassAndMethod,
@@ -157,7 +154,7 @@ public sealed class XpingRetryTestCaseTests : IAsyncLifetime
     public void Decorator_DelegatesIdentityMembersToWrappedCase()
     {
         // Arrange
-        (XpingMessageSink sink, _, _) = CreateSink();
+        (XpingMessageSink sink, _) = CreateSink();
         using RetryTestCase retryCase = CreateRetryTestCase(nameof(RetryFixture.FailsThenPasses), maxRetries: 3);
 
         // Act
@@ -209,28 +206,20 @@ public sealed class XpingRetryTestCaseTests : IAsyncLifetime
     }
 
     /// <summary>
-    /// Builds a sink backed by the real <see cref="IExecutionTracker"/> and retry detector, wrapped so
-    /// the attempts it records can be inspected.
+    /// Builds a sink with the real retry detector that keeps every execution it records.
     /// </summary>
-    private static (XpingMessageSink sink, RecordingExecutionTracker tracker, RecordingIdentityGenerator identity)
-        CreateSink()
+    private static (XpingMessageSink sink, RecordedExecutions recorded) CreateSink()
     {
-        IExecutionTracker inner = new ServiceCollection()
-            .AddXpingCollectors()
-            .BuildServiceProvider()
-            .GetRequiredService<IExecutionTracker>();
-
-        RecordingExecutionTracker tracker = new(inner);
-        RecordingIdentityGenerator identity = new();
+        RecordedExecutions recorded = new();
 
         XpingMessageSink sink = new(
             Mock.Of<IMessageSink>(),
-            tracker,
             new XUnitRetryDetector(),
-            identity,
-            assemblyName: "Xping.Sdk.XUnit.Tests");
+            TestBinary.Of(typeof(XpingRetryTestCaseTests).Assembly),
+            recorded.Add,
+            () => Task.CompletedTask);
 
-        return (sink, tracker, identity);
+        return (sink, recorded);
     }
 
     /// <summary>
@@ -317,143 +306,32 @@ public sealed class XpingRetryTestCaseTests : IAsyncLifetime
         }
     }
 
-    /// <summary>
-    /// Delegates to a real <see cref="IExecutionTracker"/> while capturing the attempt number and
-    /// outcome of every execution the sink builds.
-    /// </summary>
-    private sealed class RecordingExecutionTracker(IExecutionTracker inner) : IExecutionTracker
+    /// <summary>The executions a sink recorded, in order.</summary>
+    private sealed class RecordedExecutions
     {
-        private readonly List<TestOrchestrationRecord> _records = [];
-        private readonly List<int> _attemptNumbers = [];
-        private readonly List<TestOutcome> _outcomes = [];
+        private readonly List<TestExecution> _executions = [];
 
-        public IReadOnlyList<TestOrchestrationRecord> Records
+        public IReadOnlyList<TestExecution> Executions
         {
             get
             {
-                lock (_records)
+                lock (_executions)
                 {
-                    return [.. _records];
+                    return [.. _executions];
                 }
             }
         }
 
         /// <summary>The attempt number and outcome of each recorded execution, in order.</summary>
-        public IReadOnlyList<(int AttemptNumber, TestOutcome Outcome)> Attempts
+        public IReadOnlyList<(int AttemptNumber, TestOutcome Outcome)> Attempts =>
+            [.. Executions.Select(e => (e.Attempt.Number, e.Outcome))];
+
+        public void Add(TestExecution execution)
         {
-            get
+            lock (_executions)
             {
-                lock (_records)
-                {
-                    return [.. _attemptNumbers.Zip(_outcomes, (attempt, outcome) => (attempt, outcome))];
-                }
+                _executions.Add(execution);
             }
-        }
-
-        public int GlobalPosition => inner.GlobalPosition;
-
-        public int ActiveWorkerCount => inner.ActiveWorkerCount;
-
-        public TestOrchestrationRecord CreateExecutionContext(
-            string? workerId = null,
-            string? collectionName = null,
-            int attemptNumber = 1)
-        {
-            TestOrchestrationRecord record = inner.CreateExecutionContext(workerId, collectionName, attemptNumber);
-
-            lock (_records)
-            {
-                _records.Add(record);
-                _attemptNumbers.Add(attemptNumber);
-            }
-
-            return record;
-        }
-
-        public void RecordTestCompletion(string? workerId, string testFingerprint, string testName, TestOutcome outcome)
-        {
-            lock (_records)
-            {
-                _outcomes.Add(outcome);
-            }
-
-            inner.RecordTestCompletion(workerId, testFingerprint, testName, outcome);
-        }
-
-        public int RecordTestStart(string? workerId = null) => inner.RecordTestStart(workerId);
-
-        public void RecordTestEnd(string? workerId = null) => inner.RecordTestEnd(workerId);
-
-        public int GetWorkerPosition(string? workerId = null) => inner.GetWorkerPosition(workerId);
-
-        public PrecedingTestRecord? GetPreviousTest(string? workerId = null) => inner.GetPreviousTest(workerId);
-
-        public void Clear() => inner.Clear();
-    }
-
-    /// <summary>
-    /// Captures the failure details handed to the identity generator, which is the last point they pass
-    /// through before being written into the execution record.
-    /// </summary>
-    private sealed class RecordingIdentityGenerator : ITestIdentityGenerator
-    {
-        private readonly List<string?> _errorMessages = [];
-        private readonly List<string?> _stackTraces = [];
-
-        public IReadOnlyList<string?> ErrorMessages
-        {
-            get
-            {
-                lock (_errorMessages)
-                {
-                    return [.. _errorMessages];
-                }
-            }
-        }
-
-        public IReadOnlyList<string?> StackTraces
-        {
-            get
-            {
-                lock (_stackTraces)
-                {
-                    return [.. _stackTraces];
-                }
-            }
-        }
-
-        public TestIdentity Generate(
-            string fullyQualifiedName,
-            string assembly,
-            object[]? parameters = null,
-            string? displayName = null,
-            string? testCaseName = null,
-            int? repeatIndex = null,
-            string? testFingerprint = null) => new();
-
-        public string GenerateTestFingerprint(string fullyQualifiedName, string? parameterHash = null) =>
-            fullyQualifiedName;
-
-        public string GenerateParameterHash(object[] parameters) => string.Empty;
-
-        public string? GenerateErrorMessageHash(string? errorMessage)
-        {
-            lock (_errorMessages)
-            {
-                _errorMessages.Add(errorMessage);
-            }
-
-            return errorMessage == null ? null : "error-hash";
-        }
-
-        public string? GenerateStackTraceHash(string? stackTrace)
-        {
-            lock (_stackTraces)
-            {
-                _stackTraces.Add(stackTrace);
-            }
-
-            return stackTrace == null ? null : "stack-hash";
         }
     }
 }

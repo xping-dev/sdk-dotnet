@@ -3,7 +3,7 @@
  * License: [MIT]
  */
 
-using Xping.Sdk.Core.Services.Environment;
+using Xping.Sdk.Core.Services.Variables;
 
 namespace Xping.Sdk.Core.Tests.Helpers;
 

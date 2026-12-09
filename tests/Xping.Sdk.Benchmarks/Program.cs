@@ -50,9 +50,9 @@ internal static class Program
     /// </summary>
     /// <remarks>
     /// <c>XPING_*</c> wins over the configuration a benchmark passes to <c>Initialize</c>, so a shell
-    /// with <c>XPING_APIKEY</c> set would switch the adapter benchmarks to Cloud mode and upload
-    /// synthetic sessions under the real key. BenchmarkDotNet's child processes inherit this
-    /// process's environment, so clearing it here covers them too.
+    /// with <c>XPING_LOCAL_STORE</c> set would send the adapter benchmarks' synthetic sessions into a
+    /// real store, and <c>XPING_ENABLED=false</c> would make them measure nothing. BenchmarkDotNet's
+    /// child processes inherit this process's environment, so clearing it here covers them too.
     /// </remarks>
     private static void ClearXpingEnvironment()
     {

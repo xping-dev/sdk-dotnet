@@ -7,16 +7,9 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
-using Moq;
 using Xping.Sdk.Core.Configuration;
 using Xping.Sdk.Core.Exceptions;
 using Xping.Sdk.Core.Extensions;
-using Xping.Sdk.Core.Models;
-using Xping.Sdk.Core.Models.Builders;
-using Xping.Sdk.Core.Models.Environments;
-using Xping.Sdk.Core.Models.Executions;
-using Xping.Sdk.Core.Services.Environment;
-using Xping.Sdk.Core.Services.Upload;
 using Xping.Sdk.Core.Tests.Helpers;
 
 namespace Xping.Sdk.Core.Tests.Orchestration;
@@ -30,121 +23,86 @@ namespace Xping.Sdk.Core.Tests.Orchestration;
 [Collection("Sequential")]
 public sealed class XpingContextOrchestratorEnvVarTests
 {
-    // Minimal concrete subclass that exposes enough surface for these tests.
-    private sealed class TestOrchestrator : XpingContextOrchestrator
-    {
-        public TestOrchestrator(IHost host) : base(host) { }
+    private const string InvalidLogLevel =
+        "LogLevel has an undefined value (42). " +
+        "Valid values are Trace, Debug, Information, Warning, Error, Critical, and None.";
 
-        protected override string TestFramework => "Harness";
-
-        public Task<UploadResult> FinalizeAsync(CancellationToken ct = default)
-            => FinalizeSessionAsync(ct);
-
-        public void RecordExecution(TestExecution e) => RecordTestExecution(e);
-    }
+    private sealed class TestOrchestrator(IHost host) : XpingContextOrchestrator(host);
 
     [Fact]
     public void Constructor_WithInvalidConfig_AndStrictModeViaEnvVar_ThrowsXpingConfigurationException()
     {
-        // Arrange — set XPING_STRICTMODE before creating the host
-        System.Environment.SetEnvironmentVariable("XPING_STRICTMODE", "true");
-        try
-        {
-            var host = ServiceHelper.BuildInvalidConfigHost();
+        using var _ = WithEnv(("XPING_STRICTMODE", "true"));
+        var host = ServiceHelper.BuildInvalidConfigHost();
 
-            // Act & Assert
-            Assert.Throws<XpingConfigurationException>(() => new TestOrchestrator(host));
-        }
-        finally
-        {
-            // Always clear so the variable doesn't bleed into subsequent tests.
-            System.Environment.SetEnvironmentVariable("XPING_STRICTMODE", null);
-        }
+        Assert.Throws<XpingConfigurationException>(() => new TestOrchestrator(host));
     }
 
     [Fact]
     public async Task Constructor_WithInvalidConfig_AndStrictModeDisabled_DoesNotThrow()
     {
-        // Arrange — explicitly clear the env var to guarantee resilient (default) behavior.
-        System.Environment.SetEnvironmentVariable("XPING_STRICTMODE", null);
+        using var _ = WithEnv(("XPING_STRICTMODE", null));
         var host = ServiceHelper.BuildInvalidConfigHost();
 
-        // Act — no exception expected
         var orchestrator = new TestOrchestrator(host);
-        Assert.NotNull(orchestrator);
 
         await orchestrator.DisposeAsync();
     }
 
     [Fact]
-    public void Constructor_WithInvalidConfig_AndStrictModeViaEnvVar_ExceptionContainsValidationErrors()
+    public void AStrictModeConfigurationErrorJoinsTheErrorsAsSentences()
     {
-        // Arrange
-        System.Environment.SetEnvironmentVariable("XPING_STRICTMODE", "true");
-        try
-        {
-            var host = ServiceHelper.BuildInvalidConfigHost();
+        using var _ = WithEnv(("XPING_STRICTMODE", "true"));
+        var host = ServiceHelper.BuildInvalidConfigHost();
 
-            // Act & Assert
-            var ex = Assert.Throws<XpingConfigurationException>(() => new TestOrchestrator(host));
-            Assert.Contains("Xping configuration invalid", ex.Message, StringComparison.OrdinalIgnoreCase);
-        }
-        finally
-        {
-            System.Environment.SetEnvironmentVariable("XPING_STRICTMODE", null);
-        }
-    }
-
-    [Fact]
-    public async Task FinalizeSessionAsync_WithStrictModeViaEnvVar_AndUploadFailure_ThrowsXpingNetworkException()
-    {
-        // Through the real registration: XPING_STRICTMODE reaches the options, and the orchestrator
-        // judges the failed upload by them.
-        System.Environment.SetEnvironmentVariable("XPING_STRICTMODE", "true");
-        try
-        {
-            var uploaderMock = new Mock<IXpingUploader>();
-            var envDetectorMock = new Mock<IEnvironmentDetector>();
-            envDetectorMock
-                .Setup(e => e.BuildEnvironmentInfoAsync(It.IsAny<CancellationToken>()))
-                .ReturnsAsync(new EnvironmentInfo());
-            uploaderMock
-                .Setup(u => u.UploadAsync(It.IsAny<TestSession>(), It.IsAny<CancellationToken>()))
-                .ReturnsAsync(new UploadResult { Success = false, ErrorMessage = "Network timeout" });
-
-            using var store = new ScratchStore();
-            var host = ServiceHelper.BuildRegisteredOrchestratorHost(
-                ServiceHelper.CloudConfiguration(store.Path, strictMode: false), uploaderMock, envDetectorMock);
-            var orchestrator = new TestOrchestrator(host);
-            orchestrator.RecordExecution(
-                new TestExecutionBuilder().WithTestName("EnvVarNetworkTest").WithOutcome(TestOutcome.Passed).Build());
-
-            await Assert.ThrowsAsync<XpingNetworkException>(() => orchestrator.FinalizeAsync());
-
-            await orchestrator.DisposeAsync();
-        }
-        finally
-        {
-            System.Environment.SetEnvironmentVariable("XPING_STRICTMODE", null);
-        }
+        var ex = Assert.Throws<XpingConfigurationException>(() => new TestOrchestrator(host));
+        Assert.Equal("Xping configuration invalid: " + InvalidLogLevel, ex.Message);
     }
 
     [Fact]
     public void AddXping_WithStrictModeViaEnvVar_SetsStrictModeOnOptions()
     {
-        System.Environment.SetEnvironmentVariable("XPING_STRICTMODE", "true");
-        try
-        {
-            var services = new ServiceCollection();
-            services.AddXping(new XpingConfiguration { ApiKey = "test-key", ProjectId = "test-project" });
-            using ServiceProvider provider = services.BuildServiceProvider();
+        using var _ = WithEnv(("XPING_STRICTMODE", "true"));
+        var services = new ServiceCollection();
+        services.AddXping(new XpingConfiguration());
+        using ServiceProvider provider = services.BuildServiceProvider();
 
-            Assert.True(provider.GetRequiredService<IOptions<XpingConfiguration>>().Value.StrictMode);
-        }
-        finally
-        {
-            System.Environment.SetEnvironmentVariable("XPING_STRICTMODE", null);
-        }
+        Assert.True(provider.GetRequiredService<IOptions<XpingConfiguration>>().Value.StrictMode);
+    }
+
+    [Fact]
+    public async Task AConfigurationErrorIsLoggedWithEachErrorAsOneSentence()
+    {
+        // The docs quote this line word for word.
+        using var _ = WithEnv(("XPING_STRICTMODE", null));
+        using var logs = new CapturingLoggerProvider();
+
+        using IHost host = ServiceHelper.BuildInvalidConfigHost(
+            configureServices: services => services.AddSingleton<ILoggerProvider>(logs));
+        var orchestrator = new TestOrchestrator(host);
+        await orchestrator.DisposeAsync();
+
+        Assert.Contains(
+            "Configuration validation failed: " + InvalidLogLevel + " SDK disabled - tests run without Xping tracking.",
+            logs.Messages);
+    }
+
+    [Fact]
+    public async Task TheDisabledMessageNamesTheSettingThatTurnedTheSdkOff()
+    {
+        using var _ = WithEnv(("XPING_ENABLED", null));
+        using var logs = new CapturingLoggerProvider();
+
+        using IHost host = ServiceHelper.BuildRegisteredOrchestratorHost(
+            new XpingConfiguration { Enabled = false },
+            new RecordingStoreOpener(),
+            configureServices: services => services.AddSingleton<ILoggerProvider>(logs));
+        var orchestrator = new TestOrchestrator(host);
+        await orchestrator.DisposeAsync();
+
+        Assert.Contains(
+            "SDK is disabled via configuration (Enabled=false). Tests run without Xping tracking.",
+            logs.Messages);
     }
 
     private sealed class CapturingLoggerProvider : ILoggerProvider
@@ -165,12 +123,14 @@ public sealed class XpingContextOrchestratorEnvVarTests
         public bool IsEnabled(LogLevel logLevel) => true;
 
         public void Log<TState>(
-            LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
-            messages.Add(formatter(state, exception));
+            LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            lock (messages)
+                messages.Add(formatter(state, exception));
+        }
     }
 
-    // Sets each variable for the test and puts the process environment back afterwards, including
-    // an XPING_APIKEY the developer's shell may hold.
+    // Sets each variable for the test and puts the process environment back afterwards.
     private static Restorer WithEnv(params (string Name, string? Value)[] variables)
     {
         var originals = variables.Select(v => (v.Name, System.Environment.GetEnvironmentVariable(v.Name))).ToList();
@@ -186,98 +146,5 @@ public sealed class XpingContextOrchestratorEnvVarTests
             foreach ((string name, string? value) in originals)
                 System.Environment.SetEnvironmentVariable(name, value);
         }
-    }
-
-    [Fact]
-    public async Task AConfigurationErrorIsLoggedWithEachErrorAsOneSentence()
-    {
-        // The docs quote this line word for word. The template used to add ". " after messages that
-        // already end with a period, printing "mode.. SDK disabled".
-        using var _ = WithEnv(("XPING_APIKEY", null), ("XPING_MODE", "Cloud"), ("XPING_BATCHSIZE", "2000"));
-        using var logs = new CapturingLoggerProvider();
-        var uploaderMock = new Mock<IXpingUploader>();
-        var envDetectorMock = new Mock<IEnvironmentDetector>();
-        ServiceHelper.SetupDefaultMocks(uploaderMock, envDetectorMock);
-        using var store = new ScratchStore();
-
-        using IHost host = ServiceHelper.BuildRegisteredOrchestratorHost(
-            new XpingConfiguration { LocalStorePath = store.Path }, uploaderMock, envDetectorMock,
-            configureServices: services => services.AddSingleton<ILoggerProvider>(logs));
-        var orchestrator = new TestOrchestrator(host);
-        await orchestrator.DisposeAsync();
-
-        Assert.Contains(
-            "Configuration validation failed: ApiKey is required in Cloud mode. BatchSize cannot exceed 1000. " +
-            "SDK disabled - tests will run without observability tracking.",
-            logs.Messages);
-    }
-
-    [Fact]
-    public async Task AnIgnoredDurationIsLoggedAsAWarning()
-    {
-        using var _ = WithEnv(("XPING_APIKEY", null), ("XPING_MODE", "LocalOnly"), ("XPING_RETRYDELAY", "1.5"));
-        using var logs = new CapturingLoggerProvider();
-        var uploaderMock = new Mock<IXpingUploader>();
-        var envDetectorMock = new Mock<IEnvironmentDetector>();
-        ServiceHelper.SetupDefaultMocks(uploaderMock, envDetectorMock);
-        using var store = new ScratchStore();
-
-        using IHost host = ServiceHelper.BuildRegisteredOrchestratorHost(
-            new XpingConfiguration { LocalStorePath = store.Path }, uploaderMock, envDetectorMock,
-            configureServices: services => services.AddSingleton<ILoggerProvider>(logs));
-        var orchestrator = new TestOrchestrator(host);
-        await orchestrator.DisposeAsync();
-
-        Assert.Contains(
-            "XPING_RETRYDELAY '1.5' is not a duration and was ignored. " +
-            "Use whole seconds (30) or a time with colons (00:00:30).",
-            logs.Messages);
-    }
-
-    [Theory]
-    [InlineData(true, "Mode=Disabled")]
-    [InlineData(false, "Enabled=false")]
-    public async Task TheDisabledMessageNamesTheSettingThatTurnedTheSdkOff(bool enabled, string setting)
-    {
-        using var _ = WithEnv(("XPING_APIKEY", null), ("XPING_MODE", null), ("XPING_ENABLED", null));
-        using var logs = new CapturingLoggerProvider();
-        var uploaderMock = new Mock<IXpingUploader>();
-        var envDetectorMock = new Mock<IEnvironmentDetector>();
-        ServiceHelper.SetupDefaultMocks(uploaderMock, envDetectorMock);
-        using var store = new ScratchStore();
-
-        using IHost host = ServiceHelper.BuildRegisteredOrchestratorHost(
-            new XpingConfiguration
-            {
-                Enabled = enabled,
-                Mode = enabled ? XpingMode.Disabled : XpingMode.Auto,
-                LocalStorePath = store.Path,
-            },
-            uploaderMock, envDetectorMock,
-            configureServices: services => services.AddSingleton<ILoggerProvider>(logs));
-        var orchestrator = new TestOrchestrator(host);
-        await orchestrator.DisposeAsync();
-
-        Assert.Contains(
-            $"SDK is disabled via configuration ({setting}). Tests will run without observability tracking.",
-            logs.Messages);
-    }
-
-    [Fact]
-    public void AStrictModeConfigurationErrorJoinsTheErrorsAsSentences()
-    {
-        using var _ = WithEnv(("XPING_APIKEY", null), ("XPING_STRICTMODE", "true"), ("XPING_BATCHSIZE", "2000"));
-        var uploaderMock = new Mock<IXpingUploader>();
-        var envDetectorMock = new Mock<IEnvironmentDetector>();
-        ServiceHelper.SetupDefaultMocks(uploaderMock, envDetectorMock);
-        using var store = new ScratchStore();
-
-        using IHost host = ServiceHelper.BuildRegisteredOrchestratorHost(
-            new XpingConfiguration { LocalStorePath = store.Path }, uploaderMock, envDetectorMock);
-
-        var ex = Assert.Throws<XpingConfigurationException>(() => new TestOrchestrator(host));
-        Assert.Equal(
-            "Xping configuration invalid: ApiKey is required when StrictMode is enabled. BatchSize cannot exceed 1000.",
-            ex.Message);
     }
 }

@@ -124,9 +124,7 @@ public sealed class XpingTestBaseFailureDetailsTests
             TestException = testException;
         }
 
-#pragma warning disable CS8609 // Nullability of reference types in return type doesn't match overridden member
-        public override System.Collections.IDictionary Properties { get; } = new Dictionary<string, object?>();
-#pragma warning restore CS8609
+        public override IDictionary<string, object?> Properties { get; } = new Dictionary<string, object?>();
 
         public override UnitTestOutcome CurrentTestOutcome => _outcome;
 

@@ -13,7 +13,7 @@ using global::NUnit.Framework;
 using global::NUnit.Framework.Interfaces;
 using Xping.Sdk.Core.Configuration;
 using Xping.Sdk.Core.Exceptions;
-using Xping.Sdk.Core.Models.Executions;
+using Xping.Session.Models.Executions;
 using Xunit;
 using Assert = Xunit.Assert;
 
@@ -56,9 +56,8 @@ public sealed class XpingTrackAttributeTests : IAsyncLifetime
     public void BeforeTest_WithNullTest_ThrowsArgumentNullException()
     {
         // BeforeTest builds the host before it checks its argument, and would otherwise initialize
-        // from the ambient config: in CI that is the pipeline's XPING_APIKEY, and the empty session
-        // would be uploaded to Xping Cloud on shutdown (#260).
-        XpingContext.Initialize(new XpingConfiguration { Mode = XpingMode.LocalOnly, LocalStorePath = _scratchStore });
+        // from the ambient config and its store.
+        XpingContext.Initialize(new XpingConfiguration { LocalStorePath = _scratchStore });
         var attribute = new XpingTrackAttribute();
 
         Assert.Throws<ArgumentNullException>(() => ((ITestAction)attribute).BeforeTest(null!));
@@ -71,13 +70,13 @@ public sealed class XpingTrackAttributeTests : IAsyncLifetime
     [Fact]
     public async Task ATestAfterTheSdkFailedToStartRunsUntracked()
     {
-        // BatchSize 0 is invalid, and strict mode turns an invalid configuration into a failed start.
+        // An undefined log level is invalid, and strict mode turns an invalid configuration into a
+        // failed start.
         XpingContext.Initialize(new XpingConfiguration
         {
-            Mode = XpingMode.LocalOnly,
             LocalStorePath = _scratchStore,
             StrictMode = true,
-            BatchSize = 0,
+            LogLevel = (Microsoft.Extensions.Logging.LogLevel)42,
         });
         Assert.Throws<XpingConfigurationException>(() => XpingContext.StartAttributeServices());
         ITestAction attribute = new XpingTrackAttribute();
@@ -241,10 +240,7 @@ public sealed class XpingTrackAttributeTests : IAsyncLifetime
     [Fact]
     public void ResolveTimeoutBudget_TestWithoutTimeoutProperty_ReturnsNoBudget()
     {
-        var (budget, source) = InvokeResolveTimeoutBudget(timeoutProperty: null);
-
-        Assert.Null(budget);
-        Assert.Null(source);
+        Assert.Null(InvokeResolveTimeoutBudget(timeoutProperty: null));
     }
 
     /// <summary>
@@ -254,10 +250,9 @@ public sealed class XpingTrackAttributeTests : IAsyncLifetime
     [Fact]
     public void ResolveTimeoutBudget_TestWithTimeoutProperty_ReturnsDeclaredBudget()
     {
-        var (budget, source) = InvokeResolveTimeoutBudget(timeoutProperty: 500);
-
-        Assert.Equal(TimeSpan.FromMilliseconds(500), budget);
-        Assert.Equal(TimeoutBudgetSource.Declared, source);
+        Assert.Equal(
+            TimeoutBudget.Declared(TimeSpan.FromMilliseconds(500)),
+            InvokeResolveTimeoutBudget(timeoutProperty: 500));
     }
 
     [Xunit.Theory]
@@ -265,10 +260,7 @@ public sealed class XpingTrackAttributeTests : IAsyncLifetime
     [Xunit.InlineData(-1)]
     public void ResolveTimeoutBudget_NonPositiveTimeout_ReturnsNoBudget(int milliseconds)
     {
-        var (budget, source) = InvokeResolveTimeoutBudget(milliseconds);
-
-        Assert.Null(budget);
-        Assert.Null(source);
+        Assert.Null(InvokeResolveTimeoutBudget(milliseconds));
     }
 
     /// <summary>
@@ -277,14 +269,10 @@ public sealed class XpingTrackAttributeTests : IAsyncLifetime
     [Fact]
     public void ResolveTimeoutBudget_NonIntegerTimeoutValue_ReturnsNoBudget()
     {
-        var (budget, source) = InvokeResolveTimeoutBudget(timeoutProperty: "soon");
-
-        Assert.Null(budget);
-        Assert.Null(source);
+        Assert.Null(InvokeResolveTimeoutBudget(timeoutProperty: "soon"));
     }
 
-    private static (TimeSpan? budget, TimeoutBudgetSource? source) InvokeResolveTimeoutBudget(
-        object? timeoutProperty)
+    private static TimeoutBudget? InvokeResolveTimeoutBudget(object? timeoutProperty)
     {
         var test = SampleTest();
 
@@ -295,8 +283,7 @@ public sealed class XpingTrackAttributeTests : IAsyncLifetime
             "ResolveTimeoutBudget",
             BindingFlags.NonPublic | BindingFlags.Static)!;
 
-        object? value = method.Invoke(null, [test]);
-        return ((TimeSpan? budget, TimeoutBudgetSource? source))value!;
+        return (TimeoutBudget?)method.Invoke(null, [test]);
     }
 
     private static global::NUnit.Framework.Internal.TestMethod SampleTest()

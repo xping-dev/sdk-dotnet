@@ -10,12 +10,8 @@ namespace Xping.Sdk.MSTest.Tests;
 
 /// <summary>
 /// Assembly-level initialization and cleanup for Xping SDK self-hosted testing.
-/// This class initializes Xping context before any tests run and flushes results after all tests complete.
+/// This class initializes Xping context before any tests run and writes the session after all tests complete.
 /// </summary>
-/// <remarks>
-/// This enables the MSTest adapter tests to upload their own test execution results to Xping Cloud,
-/// demonstrating the SDK's capabilities and providing real-world validation.
-/// </remarks>
 [TestClass]
 [SuppressMessage("Maintainability", "CA1515:Consider making public types internal")]
 public static class XpingTestSetup

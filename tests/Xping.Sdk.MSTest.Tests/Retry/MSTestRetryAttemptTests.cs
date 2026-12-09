@@ -3,8 +3,8 @@
  * License: [MIT]
  */
 
-using Xping.Sdk.Core.Models.Executions;
 using Xping.Sdk.Core.Services.Retry;
+using Xping.Session.Models.Executions;
 
 namespace Xping.Sdk.MSTest.Tests.Retry;
 
@@ -184,13 +184,11 @@ public sealed class MSTestRetryAttemptTests
         // MSTest 3.8 made this abstract; the doubles have no console to display on.
         public override void DisplayMessage(MessageLevel messageLevel, string message) { }
 
-#pragma warning disable CS8609 // Nullability of reference types in return type doesn't match overridden member
-        public override System.Collections.IDictionary Properties { get; } = new Dictionary<string, object?>();
-#pragma warning restore CS8609
+        public override IDictionary<string, object?> Properties { get; } = new Dictionary<string, object?>();
 
         public override string TestName => testName;
 
-        public override string? FullyQualifiedTestClassName => fullClassName;
+        public override string FullyQualifiedTestClassName => fullClassName ?? string.Empty;
 
         public override UnitTestOutcome CurrentTestOutcome => UnitTestOutcome.Passed;
 

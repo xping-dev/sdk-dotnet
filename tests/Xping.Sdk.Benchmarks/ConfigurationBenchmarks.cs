@@ -19,33 +19,22 @@ namespace Xping.Sdk.Benchmarks;
 public class ConfigurationBenchmarks
 {
     private IConfiguration? _jsonConfig;
-    private Dictionary<string, string?>? _envVariables;
 
     [GlobalSetup]
     public void Setup()
     {
-        // Prepare JSON configuration
+        // Every setting the SDK reads from appsettings.json.
         var jsonData = new Dictionary<string, string?>
         {
-            ["Xping:ApiKey"] = "test-api-key",
-            ["Xping:ProjectId"] = "test-project-id",
             ["Xping:Enabled"] = "true",
-            ["Xping:BatchSize"] = "100",
-            ["Xping:FlushInterval"] = "00:00:30",
+            ["Xping:LogLevel"] = "Warning",
+            ["Xping:StrictMode"] = "false",
+            ["Xping:LocalStorePath"] = "/tmp/xping-store",
         };
 
         _jsonConfig = new ConfigurationBuilder()
             .AddInMemoryCollection(jsonData)
             .Build();
-
-        // Prepare environment variables simulation
-        _envVariables = new Dictionary<string, string?>
-        {
-            ["XPING_APIKEY"] = "test-api-key",
-            ["XPING_PROJECTID"] = "test-project-id",
-            ["XPING_ENABLED"] = "true",
-            ["XPING_BATCH_SIZE"] = "100"
-        };
     }
 
     /// <summary>
@@ -65,14 +54,11 @@ public class ConfigurationBenchmarks
     [Benchmark(Description = "Create configuration programmatically")]
     public XpingConfiguration CreateProgrammatically()
     {
-        return new XpingConfiguration
-        {
-            ApiKey = "test-api-key",
-            ProjectId = "test-project-id",
-            Enabled = true,
-            BatchSize = 100,
-            FlushInterval = TimeSpan.FromSeconds(30)
-        };
+        return new XpingConfigurationBuilder()
+            .WithEnabled(true)
+            .WithLogLevel(Microsoft.Extensions.Logging.LogLevel.Warning)
+            .WithLocalStorePath("/tmp/xping-store")
+            .Build();
     }
 
     /// <summary>
@@ -83,12 +69,11 @@ public class ConfigurationBenchmarks
     {
         var config = new XpingConfiguration
         {
-            ApiKey = "test-api-key",
-            ProjectId = "test-project-id"
+            LogLevel = Microsoft.Extensions.Logging.LogLevel.Warning,
+            LocalStorePath = "/tmp/xping-store",
         };
 
-        // Measure the real thing rather than a hand-rolled copy of it: the inline predicate this
-        // replaced still required ProjectId long after Validate() stopped doing so.
+        // Measure the real thing rather than a hand-rolled copy of it.
         return config.IsValid();
     }
 

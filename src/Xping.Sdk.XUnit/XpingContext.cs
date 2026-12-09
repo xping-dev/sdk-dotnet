@@ -8,14 +8,11 @@ using Microsoft.Extensions.Hosting;
 using Xping.Sdk.Core;
 using Xping.Sdk.Core.Configuration;
 using Xping.Sdk.Core.Exceptions;
-using Xping.Sdk.Core.Models.Executions;
-using Xping.Sdk.Core.Services.Collector;
-using Xping.Sdk.Core.Services.Identity;
-using Xping.Sdk.Core.Services.LocalStore;
 using Xping.Sdk.Core.Services.Retry;
-using Xping.Sdk.Core.Services.Statistics;
+using Xping.Sdk.Core.Services.Sessions;
 using Xping.Sdk.Shared;
 using Xping.Sdk.XUnit.Retry;
+using Xping.Session.Models.Executions;
 using Xunit.Abstractions;
 
 namespace Xping.Sdk.XUnit;
@@ -43,9 +40,6 @@ public sealed class XpingContext : XpingContextOrchestrator
     private XpingContext(IHost host) : base(host)
     {
     }
-
-    /// <inheritdoc/>
-    protected override string TestFramework => LocalSessionProperties.XUnitFramework;
 
     /// <summary>
     /// Starts the SDK, building the host on first use, and resolves the services
@@ -95,20 +89,20 @@ public sealed class XpingContext : XpingContextOrchestrator
     public static void RecordTest(TestExecution execution) => Context.RecordTest(execution);
 
     /// <summary>
-    /// Flushes all pending test executions to Xping Cloud.
+    /// Writes the Xping session to the local store with every test execution recorded so far.
     /// </summary>
     /// <returns>A task representing the asynchronous operation.</returns>
-    public static Task FlushAsync() => Context.FlushAsync();
-
-    /// <summary>
-    /// Finalizes the Xping session and uploads all buffered test executions.
-    /// </summary>
-    /// <returns></returns>
     public static Task FinalizeAsync() => Context.FinalizeAsync();
 
     /// <summary>
-    /// Finalizes the session and shuts down the context. Called once, when the test assembly finishes:
-    /// uploads buffered executions and always releases the underlying host afterward.
+    /// Names the test binary before its first test runs: the store is opened from its folder.
+    /// </summary>
+    /// <param name="binary">The test binary.</param>
+    internal static void SetTestBinary(TestBinary binary) => Context.UseTestBinary(binary);
+
+    /// <summary>
+    /// Writes the session and shuts down the context. Called once, when the test assembly finishes,
+    /// and always releases the underlying host afterward.
     /// </summary>
     /// <remarks>
     /// <para>
@@ -120,16 +114,14 @@ public sealed class XpingContext : XpingContextOrchestrator
     /// Never throws. See <see cref="XpingContextOrchestrator.EndSessionAsync(XpingContextOrchestrator?)"/>.
     /// </para>
     /// </remarks>
-    /// <returns>
-    /// The strict-mode network error the run must fail on, or <see langword="null"/> when there is none.
-    /// </returns>
-    internal static Task<XpingNetworkException?> FinalizeAndShutdownAsync()
+    /// <returns>A task that completes when the context is shut down.</returns>
+    internal static Task FinalizeAndShutdownAsync()
     {
         return Context.EndSessionAsync();
     }
 
     /// <summary>
-    /// Disposes the singleton context instance, releasing the flush lock, timer, and host,
+    /// Disposes the singleton context instance, releasing its host,
     /// then resets the context and forgets the configuration an earlier
     /// <see cref="Initialize(XpingConfiguration)"/> supplied, so <see cref="Initialize()"/> starts from scratch.
     /// Finalization is idempotent, so this is safe to call even when
@@ -139,10 +131,6 @@ public sealed class XpingContext : XpingContextOrchestrator
 
     internal XpingExecutorServices ResolveExecutorServices()
     {
-        return new XpingExecutorServices(
-            executionTracker: Services.GetRequiredService<IExecutionTracker>(),
-            retryDetector: Services.GetRequiredService<IRetryDetector<ITest>>(),
-            identityGenerator: Services.GetRequiredService<ITestIdentityGenerator>(),
-            statisticsAccumulator: Services.GetRequiredService<IRunningStatisticsAccumulator>());
+        return new XpingExecutorServices(Services.GetRequiredService<IRetryDetector<ITest>>());
     }
 }

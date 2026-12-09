@@ -6,7 +6,7 @@
 using System.Collections.Concurrent;
 using Microsoft.Extensions.Options;
 using Xping.Sdk.Core.Configuration;
-using Xping.Sdk.Core.Models.Executions;
+using Xping.Session.Models.Executions;
 
 namespace Xping.Sdk.Core.Services.Collector.Internals;
 
@@ -21,8 +21,6 @@ internal sealed class TestExecutionCollector(
     // Collector stats
     private long _totalRecorded;
     private volatile bool _disposed;
-
-    public event EventHandler? BufferFull;
 
     /// <inheritdoc/>
     void ITestExecutionCollector.RecordTest(TestExecution execution)
@@ -47,12 +45,6 @@ internal sealed class TestExecutionCollector(
         // path that drops one, so the recorded count and the buffered count never diverge.
         Interlocked.Increment(ref _totalRecorded);
         _buffer.Enqueue(execution);
-
-        // Check if we need to notify buffer full based on the configured batch size
-        if (_buffer.Count >= _configuration.BatchSize)
-        {
-            BufferFull?.Invoke(this, EventArgs.Empty);
-        }
     }
 
     IReadOnlyList<TestExecution> ITestExecutionCollector.Drain()
@@ -62,16 +54,11 @@ internal sealed class TestExecutionCollector(
             return [];
         }
 
-        // Dequeue items up to batch size
-        List<TestExecution> batch = [];
-        int batchSize = Math.Min(_configuration.BatchSize, _buffer.Count);
+        List<TestExecution> drained = [];
+        while (_buffer.TryDequeue(out TestExecution? execution))
+            drained.Add(execution);
 
-        for (int i = 0; i < batchSize && _buffer.TryDequeue(out TestExecution? execution); i++)
-        {
-            batch.Add(execution);
-        }
-
-        return batch.Count == 0 ? [] : batch;
+        return drained;
     }
 
     /// <inheritdoc/>

@@ -1,7 +1,7 @@
 # Xping.Sdk.MSTest
 
-MSTest adapter for the Xping SDK, for MSTest 3.8 or later. It records each test execution to the
-local store and, with an API key, uploads it to Xping Cloud. The test project must target .NET
+MSTest adapter for the Xping SDK, for MSTest 4. It records each test execution to the
+local store, which the `xping` CLI reads. It makes no network calls. The test project must target .NET
 Framework 4.6.2 or later, or .NET 8 or later.
 
 ## Installation
@@ -12,9 +12,9 @@ dotnet add package Xping.Sdk.MSTest --prerelease
 
 All Xping packages are prereleases, so the command needs `--prerelease`.
 
-The adapter needs **MSTest 3.8 or later** (`MSTest.TestFramework` and `MSTest.TestAdapter`). MSTest
-3.7 skips `[AssemblyCleanup]` when tests run in parallel at method level, and that method ends the
-Xping session.
+The adapter needs **MSTest 4** (`MSTest.TestFramework` and `MSTest.TestAdapter`). MSTest 4 moved
+`TestContext` to another assembly, so an adapter built for one major version can't be used with the
+other.
 
 ## Quick start
 
@@ -46,16 +46,37 @@ public class CalculatorTests : XpingTestBase
 
 - MSTest runs assembly hooks only from the test assembly itself, so `XpingSetup` must be in your
   test project.
-- `FinalizeAndShutdownAsync` ends the session, writes it to the local store and uploads what is
-  left.
+- `FinalizeAndShutdownAsync` ends the session and writes it to the local store. It never throws:
+  a session that can't be written is logged, and your run's result stands.
 - `XpingTestBase` records each test in its `[TestInitialize]` and `[TestCleanup]` methods. The SDK
-  records only the tests of classes that inherit from it.
+  records only the tests of classes that inherit from it, or every test with the hooks below.
 
-When you run `dotnet test` in a terminal, the SDK prints a line when the session starts, and with
-an API key one line for each upload that Xping Cloud accepts:
+### Without a base class
+
+Instead of inheriting `XpingTestBase`, you can record every test in the assembly from MSTest's
+global test hooks:
+
+```csharp
+[TestClass]
+public static class XpingHooks
+{
+    [GlobalTestInitialize]
+    public static void Start(TestContext context) => XpingTestHooks.TestStarting(context);
+
+    [GlobalTestCleanup]
+    public static void Finish(TestContext context) => XpingTestHooks.TestFinished(context);
+}
+```
+
+Keep `XpingSetup` as well: it starts and ends the session. A class that inherits `XpingTestBase` is
+left to the base class, so no test is recorded twice.
+
+When you run `dotnet test` in a terminal, the SDK prints a line when the session starts, and one
+when it writes the session:
 
 ```
-[Xping 17:28:04 INF] Initialized in local-only mode. SessionId: "6bec32b0-922b-4b9b-bcb9-fb4e1056180f", Environment: Default. No API key configured - results stay on this machine.
+[Xping 17:28:04 INF] Initialized. SessionId: "6bec32b0-922b-4b9b-bcb9-fb4e1056180f"
+[Xping 17:28:07 INF] Recorded 12 executions (11 passed, 1 failed) in 2.9s. Session written to /repo/.xping.
 ```
 
 When the output goes to a file or a pipe, for example in a CI log, `dotnet test` shows these lines
@@ -79,9 +100,8 @@ Run the test executable directly, or `dotnet test` in the .NET 10 SDK's MTP mode
 (`global.json`: `{ "test": { "runner": "Microsoft.Testing.Platform" } }`). For TRX, reference
 `Microsoft.Testing.Extensions.TrxReport` and pass `--report-trx`.
 
-Strict mode fails the run through `[AssemblyCleanup]` on both runners. On MTP the
-[process-exit safety net](#session-finalized-by-the-process-exit-safety-net) completes its upload
-without `VSTEST_TESTHOST_SHUTDOWN_TIMEOUT`.
+On MTP the [process-exit safety net](#session-written-by-the-process-exit-safety-net) always has
+time to write the session.
 
 ## What is recorded
 
@@ -99,13 +119,16 @@ without `VSTEST_TESTHOST_SHUTDOWN_TIMEOUT`.
   A test stopped by `[Timeout]` is recorded as `Timeout`, with the budget it declared. A test
   stopped by a run-wide `TestTimeout` is recorded as `Timeout` without a budget. With cooperative
   cancellation (`CooperativeCancellation = true`, or turned on for the whole run), a timed-out test
-  is recorded as `Failed` if it observes its token, or `Passed` if it ignores the token, as MSTest
+  is recorded as `Timeout` if it observes its token, or `Passed` if it ignores the token, as MSTest
   reports it. See
   [Known limitations](https://docs.xping.io/sdk/troubleshooting/known-limitations.html#timeouts).
-- The duration, the start and end times, and the error message and stack trace of a failure. The
-  stack trace text is uploaded only with `UploadStackTraces`.
-- Each `[DataRow]` as a separate test, with its arguments
-- `[TestProperty]` values, and the other entries of `TestContext.Properties`, as custom attributes
+- The duration and start time, and for a failure the exception type, the error message, the stack
+  trace and where it failed (test body, setup, cleanup or a fixture).
+- The test's name: the method's declaring class and name, with `+` between nested classes. An
+  inherited test is named on the class that declares it, and the class it ran on is kept too.
+- Each `[DataRow]` as a separate case of the test, told apart by its arguments
+- The assembly, and the target framework from the build's output folder (`bin/Release/net8.0`)
+- The source file and line of the test method, relative to the repository root
 - A fingerprint pinned with `[XpingFingerprint("...")]`, which keeps a test's history when you
   rename it
 
@@ -114,30 +137,23 @@ record it.
 
 ## Configuration
 
-Without an API key, the SDK runs in local-only mode: it writes every run to `.xping/` in your
-repository and makes no network calls. Read the history with the `xping` CLI
-([xping-dev/xping](https://github.com/xping-dev/xping)).
+The SDK writes every run to `.xping/` at the root of your repository and makes no network calls.
+Read the history with the `xping` CLI ([xping-dev/xping](https://github.com/xping-dev/xping)).
 
-To upload to Xping Cloud, create a key under **Settings → API keys**, with only the Upload scope,
-and set it as an environment variable:
-
-```bash
-export XPING_APIKEY="your-api-key"
-```
-
-Do not put the key in `appsettings.json`: that file is committed and copied into the build output.
-Other settings can go in the `"Xping"` section of `appsettings.json`, or in `XPING_*` environment
-variables, which win over the file. See the
+Settings go in the `"Xping"` section of `appsettings.json`, or in `XPING_*` environment variables,
+which win over the file: `Enabled`, `LogLevel`, `StrictMode` and `LocalStorePath`
+(`XPING_LOCAL_STORE`). See the
 [Configuration reference](https://docs.xping.io/sdk/configuration/configuration-reference.html).
 
 To build the configuration in code, pass it to `Initialize` in the `[AssemblyInitialize]` method:
 
 ```csharp
+using Microsoft.Extensions.Logging;
 using Xping.Sdk.Core.Configuration;
 
 [AssemblyInitialize]
 public static void AssemblyInit(TestContext context) =>
-    XpingContext.Initialize(new XpingConfiguration { BatchSize = 200 });
+    XpingContext.Initialize(new XpingConfiguration { LogLevel = LogLevel.Debug });
 ```
 
 `XPING_*` environment variables still win over the values you pass. With a configuration object,
@@ -147,28 +163,18 @@ runs. `ShutdownAsync()` forgets it.
 
 ## Error handling
 
-An SDK failure is logged, and the tests run as usual. In `StrictMode`, a failed upload makes
-`FinalizeAndShutdownAsync` throw. MSTest then fails the run and reports the error on the last test
-result.
+An SDK failure is logged, and the tests run as usual. In `StrictMode`, an invalid configuration or
+an SDK that can't start stops the run instead. A session that can't be written never fails the run.
 
 ## Troubleshooting
 
-### Session finalized by the process-exit safety net
+### Session written by the process-exit safety net
 
 If the log shows `Process exiting with session ... still active`, no `[AssemblyCleanup]` method
-ended the session, and the SDK ended it when the test process exited. Make sure your test project
-declares the `XpingSetup` class from the [quick start](#quick-start), and that nothing in its
+ended the session, and the SDK ended it when the test process exited. It writes what was recorded as
+a partial session, so the `xping` CLI still sees the run. Make sure your test project declares the
+`XpingSetup` class from the [quick start](#quick-start), and that nothing in its
 `[AssemblyCleanup]` method throws before the `FinalizeAndShutdownAsync` call.
-
-The SDK writes the local store before it uploads, so the `xping` CLI still sees the run. On vstest,
-the upload to Xping Cloud usually does not finish: vstest stops the test process 100 ms after the
-run, which is less than one network round trip. To give the upload time, set this timeout in the
-environment that runs `dotnet test`. The parent process reads it, so the SDK cannot set it for
-you. On Microsoft.Testing.Platform, the upload finishes without it.
-
-```bash
-VSTEST_TESTHOST_SHUTDOWN_TIMEOUT=5000 dotnet test
-```
 
 ## Known limitations
 

@@ -4,8 +4,8 @@
  */
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
-using Xping.Sdk.Core.Models.Executions;
 using Xping.Sdk.Core.Services.Retry;
+using Xping.Session.Models.Executions;
 
 namespace Xping.Sdk.MSTest.Retry;
 
@@ -20,7 +20,7 @@ namespace Xping.Sdk.MSTest.Retry;
 /// adapter therefore already observes each attempt separately; what it cannot see is which attempt an
 /// observation belongs to, because nothing in <see cref="TestContext"/> carries that. Counting the
 /// executions already recorded for the same test identity supplies it, and the identity has to come
-/// from the caller since it is the caller that computes the fingerprint.
+/// from the caller since it is the caller that computes the identity.
 /// </remarks>
 internal interface IMSTestRetryDetector : IRetryDetector<TestContext>
 {
@@ -30,7 +30,7 @@ internal interface IMSTestRetryDetector : IRetryDetector<TestContext>
     /// </summary>
     /// <param name="testContext">The context of the test being recorded.</param>
     /// <param name="testOutcome">The outcome of this attempt.</param>
-    /// <param name="testFingerprint">The fingerprint identifying the test across attempts.</param>
+    /// <param name="testFingerprint">The identity key, which names the test and its case across attempts.</param>
     /// <returns>The retry metadata, or null when the test carries no known retry attribute.</returns>
     RetryMetadata? DetectRetryMetadata(TestContext testContext, TestOutcome testOutcome, string testFingerprint);
 }

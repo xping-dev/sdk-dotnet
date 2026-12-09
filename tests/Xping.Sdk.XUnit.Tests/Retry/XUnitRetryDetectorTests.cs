@@ -6,9 +6,9 @@
 using System.Diagnostics.CodeAnalysis;
 using Moq;
 using Xping.Sdk.Core.Configuration;
-using Xping.Sdk.Core.Models.Executions;
 using Xping.Sdk.Core.Services.Retry;
 using Xping.Sdk.XUnit.Retry;
+using Xping.Session.Models.Executions;
 using Xunit.Abstractions;
 
 namespace Xping.Sdk.XUnit.Tests.Retry;
@@ -29,9 +29,8 @@ public sealed class XUnitRetryDetectorTests : IAsyncLifetime
     {
         await XpingContext.ShutdownAsync().ConfigureAwait(false);
 
-        // LocalOnly, not the ambient config: in CI that carries the pipeline's XPING_APIKEY, and every
-        // test here would upload an empty session to Xping Cloud on shutdown (#260).
-        XpingContext.Initialize(new XpingConfiguration { Mode = XpingMode.LocalOnly, LocalStorePath = _scratchStore });
+        // A store of its own, so a session written on shutdown never lands in the repository's .xping.
+        XpingContext.Initialize(new XpingConfiguration { LocalStorePath = _scratchStore });
         _detector = XpingContext.StartExecutorServices()!.RetryDetector;
 
         // Register the inner RetryAttribute so the detector recognises it.

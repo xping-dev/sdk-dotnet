@@ -7,7 +7,7 @@
     
     <!-- NuGet Package Metadata -->
     <PackageId>Xping.Sdk.MSTest</PackageId>
-    <Description>MSTest adapter for Xping SDK - Seamlessly integrate test execution tracking into your MSTest projects. Provides base test class and extension methods for automatic test result collection and analysis for MSTest 3.x tests.</Description>
+    <Description>MSTest adapter for Xping SDK - Seamlessly integrate test execution tracking into your MSTest projects. Provides base test class and extension methods for automatic test result collection and analysis for MSTest 4 tests.</Description>
     <PackageReleaseNotes>Initial release of Xping SDK MSTest adapter with support for base test class integration, automatic tracking via TestContext, and data-driven test support.</PackageReleaseNotes>
   </PropertyGroup>
 
@@ -24,7 +24,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="MSTest.TestFramework" Version="3.8.3" />
+    <PackageReference Include="MSTest.TestFramework" Version="4.5.3" />
   </ItemGroup>
 
   <ItemGroup>

@@ -5,7 +5,7 @@
 xUnit v2 stops with `XPING002`.
 
 xUnit v3 adapter for the Xping SDK. It records each test execution, on Microsoft.Testing.Platform
-and on vstest, to the local store and, with an API key, uploads it to Xping Cloud. The test project
+and on vstest, to the local store, which the `xping` CLI reads. It makes no network calls. The test project
 must target .NET Framework 4.7.2 or later, or .NET 8 or later.
 
 ## Installation
@@ -42,46 +42,38 @@ An xUnit v3 test project is an executable. Xping records it however it runs:
 | `dotnet run` / the test executable | `<UseMicrosoftTestingPlatformRunner>true</UseMicrosoftTestingPlatformRunner>` |
 | `dotnet test` on vstest | `xunit.runner.visualstudio`, and `xunit.v3.mtp-off` instead of `xunit.v3` on the .NET 10 SDK |
 
-Each session records which runner it ran on (`Xping.Runner`) and `Xping.TestFramework = xUnit.v3`.
-
 ## What is recorded
 
 - Outcome: passed, failed, skipped (including `Assert.Skip` at run time), and timeout for a test that
   overran its `[Fact(Timeout = …)]`, with the declared budget
-- Duration, start and end time, from xUnit's own messages
-- Failure message, exception type and stack trace (uploaded only with `UploadStackTraces`), and where in the
-  lifecycle the test failed: a fixture of any scope, the constructor, `InitializeAsync`, the body, or
-  `Dispose`
-- Traits: `Category` as categories, the first `Description` as the description, the rest as tags
-- Each theory row as its own test, identified by the arguments in its display name
-- Source file and line, and a fingerprint pinned with `[XpingFingerprint]`
+- Duration and start time, from xUnit's own messages
+- Failure message, exception type and stack trace, and where in the lifecycle the test failed: a
+  fixture of any scope, the constructor, `InitializeAsync`, the body, or `Dispose`
+- The test's name: the method's declaring class and name, with `+` between nested classes
+- Each theory row as its own case of the test, told apart by its real arguments, whether or not
+  xUnit enumerated it at discovery. The adapter turns on synchronous message reporting to read them.
+- The assembly, and the target framework from the build's output folder (`bin/Release/net8.0`)
+- Source file and line relative to the repository root, and a fingerprint pinned with
+  `[XpingFingerprint]`
 - Retries by xRetry.v3: the attempt the test ended on, with its number
-- Discovered and selected test case counts, which tell a filtered run from one after tests were deleted
 
 Explicit tests the run leaves out are not recorded.
 
 ## Configuration
 
-Without an API key, the SDK runs in local-only mode: it writes every run to `.xping/` in your
-repository and makes no network calls. Read the history with the `xping` CLI
-([xping-dev/xping](https://github.com/xping-dev/xping)).
+The SDK writes every run to `.xping/` at the root of your repository and makes no network calls.
+Read the history with the `xping` CLI ([xping-dev/xping](https://github.com/xping-dev/xping)).
 
-To upload to Xping Cloud, create a key under **Settings → API keys**, with only the Upload scope,
-and set it as an environment variable:
-
-```bash
-export XPING_APIKEY="your-api-key"
-```
-
-Do not put the key in `appsettings.json`: that file is committed and copied into the build output.
-Other settings can go in the `"Xping"` section of `appsettings.json`, or in `XPING_*` environment
-variables, which win over the file. See the
+Settings go in the `"Xping"` section of `appsettings.json`, or in `XPING_*` environment variables,
+which win over the file: `Enabled`, `LogLevel`, `StrictMode` and `LocalStorePath`
+(`XPING_LOCAL_STORE`). See the
 [Configuration reference](https://docs.xping.io/sdk/configuration/configuration-reference.html).
 
 To build the configuration in code, call `Initialize` from a module initializer (.NET 5 or later):
 
 ```csharp
 using System.Runtime.CompilerServices;
+using Microsoft.Extensions.Logging;
 using Xping.Sdk.Core.Configuration;
 using Xping.Sdk.XUnit.V3;
 
@@ -89,7 +81,7 @@ internal static class XpingModuleInitializer
 {
     [ModuleInitializer]
     internal static void Initialize() =>
-        XpingContext.Initialize(new XpingConfiguration { BatchSize = 200 });
+        XpingContext.Initialize(new XpingConfiguration { LogLevel = LogLevel.Debug });
 }
 ```
 
@@ -101,8 +93,7 @@ runs. `ShutdownAsync()` forgets it.
 ## Error handling
 
 An SDK failure is logged and the tests run untracked. In `StrictMode` a configuration error ends the
-process before any test runs, and an upload error fails the run while keeping every result: as an
-error message on vstest, and through the exit code on Microsoft.Testing.Platform.
+process before any test runs. A session that can't be written never fails the run.
 
 ## Known limitations
 
@@ -111,8 +102,6 @@ error message on vstest, and through the exit code on Microsoft.Testing.Platform
 - On Microsoft.Testing.Platform with `--report-trx`, a timed-out test that passed
   `TestContext.Current.CancellationToken` to its hung call can crash the TRX report (exit 7). This is
   an xUnit v3 bug ([xunit/xunit#3669](https://github.com/xunit/xunit/issues/3669)).
-- Two theory rows whose arguments display the same way share one identity.
-- The runner is not recorded under xUnit's own console runner.
 
 See [Known Limitations](https://docs.xping.io/sdk/troubleshooting/known-limitations.html#xunit-v3).
 

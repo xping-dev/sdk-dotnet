@@ -5,12 +5,10 @@
 
 using Moq;
 using Xping.Sdk.Core.Configuration;
-using Xping.Sdk.Core.Exceptions;
-using Xping.Sdk.Core.Models.Builders;
-using Xping.Sdk.Core.Models.Executions;
-using Xping.Sdk.Core.Services.Collector;
-using Xping.Sdk.Core.Services.Identity;
 using Xping.Sdk.Core.Services.Retry;
+using Xping.Sdk.Core.Services.Sessions;
+using Xping.Session.Models.Builders;
+using Xping.Session.Models.Executions;
 using Xunit.Abstractions;
 
 namespace Xping.Sdk.XUnit.Tests;
@@ -77,11 +75,7 @@ public sealed class XpingContextTests : IAsyncLifetime
     [Fact]
     public void Initialize_WithCustomConfiguration_SetsIsInitializedTrue()
     {
-        var config = new XpingConfiguration
-        {
-            ApiKey = "test-key",
-            ProjectId = "test-project"
-        };
+        var config = ScratchConfiguration();
 
         XpingContext.Initialize(config);
 
@@ -91,11 +85,7 @@ public sealed class XpingContextTests : IAsyncLifetime
     [Fact]
     public void Initialize_WithConfiguration_SecondCall_IsIdempotent()
     {
-        var config = new XpingConfiguration
-        {
-            ApiKey = "test-key",
-            ProjectId = "test-project"
-        };
+        var config = ScratchConfiguration();
 
         XpingContext.Initialize(config);
         XpingContext.Initialize(config); // second call is a no-op
@@ -128,20 +118,6 @@ public sealed class XpingContextTests : IAsyncLifetime
         var execution = CreateTestExecution();
 
         var exception = Record.Exception(() => XpingContext.RecordTest(execution));
-
-        Assert.Null(exception);
-    }
-
-    // ---------------------------------------------------------------------------
-    // FlushAsync
-    // ---------------------------------------------------------------------------
-
-    [Fact]
-    public async Task FlushAsync_AfterInitialize_DoesNotThrow()
-    {
-        XpingContext.Initialize(ScratchConfiguration());
-
-        var exception = await Record.ExceptionAsync(() => XpingContext.FlushAsync());
 
         Assert.Null(exception);
     }
@@ -231,58 +207,23 @@ public sealed class XpingContextTests : IAsyncLifetime
     // ---------------------------------------------------------------------------
 
     [Fact]
-    public async Task FinalizeAndShutdownAsync_StrictModeUploadFails_ReturnsNetworkError()
+    public async Task FinalizeAndShutdownAsync_WritesTheSessionAndShutsDown()
     {
-        XpingContext.Initialize(UnreachableCloudConfiguration(strictMode: true));
-        XpingContext.RecordTest(CreateTestExecution());
-
-        var runFailure = await XpingContext.FinalizeAndShutdownAsync();
-
-        Assert.IsType<XpingNetworkException>(runFailure);
-    }
-
-    [Fact]
-    public async Task FinalizeAndShutdownAsync_StrictModeUploadFails_StillShutsDown()
-    {
-        XpingContext.Initialize(UnreachableCloudConfiguration(strictMode: true));
+        XpingContext.Initialize(ScratchConfiguration());
         XpingContext.RecordTest(CreateTestExecution());
 
         await XpingContext.FinalizeAndShutdownAsync();
 
         Assert.False(XpingContext.IsInitialized);
+        Assert.NotEmpty(Directory.EnumerateFiles(_scratchStore, "*", SearchOption.AllDirectories));
     }
 
     [Fact]
-    public async Task FinalizeAndShutdownAsync_AfterFinalizeAsyncThrew_StillReturnsNetworkError()
+    public async Task FinalizeAndShutdownAsync_BeforeInitialize_DoesNotThrow()
     {
-        // A teardown that finalizes on its own first must not swallow the failure the run ends on.
-        XpingContext.Initialize(UnreachableCloudConfiguration(strictMode: true));
-        XpingContext.RecordTest(CreateTestExecution());
-        await Assert.ThrowsAsync<XpingNetworkException>(XpingContext.FinalizeAsync);
+        var exception = await Record.ExceptionAsync(XpingContext.FinalizeAndShutdownAsync);
 
-        var runFailure = await XpingContext.FinalizeAndShutdownAsync();
-
-        Assert.IsType<XpingNetworkException>(runFailure);
-    }
-
-    [Fact]
-    public async Task FinalizeAndShutdownAsync_UploadFailsOutsideStrictMode_ReturnsNoError()
-    {
-        XpingContext.Initialize(UnreachableCloudConfiguration(strictMode: false));
-        XpingContext.RecordTest(CreateTestExecution());
-
-        var runFailure = await XpingContext.FinalizeAndShutdownAsync();
-
-        Assert.Null(runFailure);
-        Assert.False(XpingContext.IsInitialized);
-    }
-
-    [Fact]
-    public async Task FinalizeAndShutdownAsync_BeforeInitialize_ReturnsNoError()
-    {
-        var runFailure = await XpingContext.FinalizeAndShutdownAsync();
-
-        Assert.Null(runFailure);
+        Assert.Null(exception);
     }
 
     [Fact]
@@ -302,99 +243,21 @@ public sealed class XpingContextTests : IAsyncLifetime
 
         IMessageSink sink = new XpingMessageSink(
             innerSink.Object,
-            Mock.Of<IExecutionTracker>(),
             Mock.Of<IRetryDetector<ITest>>(),
-            Mock.Of<ITestIdentityGenerator>(),
-            assemblyName: "Xping.Sdk.XUnit.Tests");
+            TestBinary.Of(typeof(XpingContextTests).Assembly));
 
         sink.OnMessage(Mock.Of<ITestAssemblyFinished>());
 
         Assert.False(initializedWhenForwarded);
     }
 
-    [Fact]
-    public void AssemblyFinished_StrictModeUploadFails_ReportsErrorBeforeAssemblyFinishes()
-    {
-        // The runner fails the run on an error message, and keeps every result it already has. The
-        // message has to arrive before the assembly finishes, or the runner has already wrapped up.
-        XpingContext.Initialize(UnreachableCloudConfiguration(strictMode: true));
-        XpingContext.RecordTest(CreateTestExecution());
-
-        var received = new List<IMessageSinkMessage>();
-        IMessageSink sink = CreateSink(received);
-
-        sink.OnMessage(Mock.Of<ITestAssemblyFinished>(m => m.TestCases == Array.Empty<ITestCase>()));
-
-        Assert.Collection(
-            received,
-            m => Assert.Equal(
-                typeof(XpingNetworkException).FullName,
-                Assert.IsAssignableFrom<IErrorMessage>(m).ExceptionTypes[0]),
-            m => Assert.IsAssignableFrom<ITestAssemblyFinished>(m));
-    }
-
-    [Fact]
-    public void AssemblyFinished_UploadFailsOutsideStrictMode_ReportsNoError()
-    {
-        XpingContext.Initialize(UnreachableCloudConfiguration(strictMode: false));
-        XpingContext.RecordTest(CreateTestExecution());
-
-        var received = new List<IMessageSinkMessage>();
-        IMessageSink sink = CreateSink(received);
-
-        sink.OnMessage(Mock.Of<ITestAssemblyFinished>(m => m.TestCases == Array.Empty<ITestCase>()));
-
-        Assert.IsAssignableFrom<ITestAssemblyFinished>(Assert.Single(received));
-    }
-
-    [Fact]
-    public void ScratchConfiguration_StaysLocalWhenThePipelineSuppliesAnApiKey()
-    {
-        // What XPING_APIKEY does to it in CI: the env overlay sets the key on top of the instance.
-        XpingConfiguration configuration = ScratchConfiguration();
-        configuration.ApiKey = "from-the-pipeline";
-
-        Assert.Equal(XpingMode.LocalOnly, configuration.ResolveMode());
-    }
-
     // ---------------------------------------------------------------------------
     // Helpers
     // ---------------------------------------------------------------------------
 
-    private static XpingMessageSink CreateSink(List<IMessageSinkMessage> received)
-    {
-        var innerSink = new Mock<IMessageSink>();
-        innerSink
-            .Setup(s => s.OnMessage(It.IsAny<IMessageSinkMessage>()))
-            .Callback<IMessageSinkMessage>(received.Add)
-            .Returns(true);
-
-        return new XpingMessageSink(
-            innerSink.Object,
-            Mock.Of<IExecutionTracker>(),
-            Mock.Of<IRetryDetector<ITest>>(),
-            Mock.Of<ITestIdentityGenerator>(),
-            assemblyName: "Xping.Sdk.XUnit.Tests");
-    }
-
-    // LocalOnly, not left to Auto: CI sets XPING_APIKEY for the whole job and XPING_* overrides
-    // every config path, so Auto would resolve to Cloud and upload these synthetic sessions to the
-    // real Xping Cloud (#260). The parameterless Initialize() reads that ambient config, so it is
+    // A store of its own. The parameterless Initialize() reads the ambient configuration, so it is
     // only used here where the host is never built.
-    private XpingConfiguration ScratchConfiguration() =>
-        new() { Mode = XpingMode.LocalOnly, LocalStorePath = _scratchStore };
-
-    // Port 9 (discard) is closed on loopback, so the upload is refused immediately.
-    private XpingConfiguration UnreachableCloudConfiguration(bool strictMode) => new()
-    {
-        Mode = XpingMode.Cloud,
-        ApiKey = "test-key",
-        ProjectId = "test-project",
-        ApiEndpoint = "http://127.0.0.1:9/v1",
-        MaxRetries = 0,
-        StrictMode = strictMode,
-        LocalStorePath = _scratchStore,
-    };
+    private XpingConfiguration ScratchConfiguration() => new() { LocalStorePath = _scratchStore };
 
     private void DeleteScratchStore()
     {
@@ -405,11 +268,10 @@ public sealed class XpingContextTests : IAsyncLifetime
     private static TestExecution CreateTestExecution()
     {
         return new TestExecutionBuilder()
-            .WithTestName("TestMethod")
+            .WithIdentity(new TestIdentityBuilder().WithFullyQualifiedName("Tests.Calc.TestMethod").Build())
             .WithOutcome(TestOutcome.Passed)
             .WithDuration(TimeSpan.FromMilliseconds(100))
-            .WithStartTime(DateTime.UtcNow.AddMilliseconds(-100))
-            .WithEndTime(DateTime.UtcNow)
+            .WithStartedAt(DateTime.UtcNow.AddMilliseconds(-100))
             .Build();
     }
 }

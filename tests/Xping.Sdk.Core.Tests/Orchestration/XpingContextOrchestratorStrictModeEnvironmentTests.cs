@@ -5,10 +5,7 @@
 
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
-using Moq;
 using Xping.Sdk.Core.Configuration;
-using Xping.Sdk.Core.Services.Environment;
-using Xping.Sdk.Core.Services.Upload;
 using Xping.Sdk.Core.Tests.Helpers;
 
 namespace Xping.Sdk.Core.Tests.Orchestration;
@@ -30,19 +27,15 @@ public sealed class XpingContextOrchestratorStrictModeEnvironmentTests : IDispos
     private sealed class TestOrchestrator(IHost host) : XpingContextOrchestrator(host)
     {
         public bool Collecting => IsCollecting;
-
-        protected override string TestFramework => "Harness";
     }
 
     [Fact]
     public async Task XpingStrictModeFalseWinsOverTheXpingSectionWhenTheOptionsFailToResolve()
     {
         Environment.SetEnvironmentVariable(VariableName, "false");
-        using var store = new ScratchStore();
         var host = ServiceHelper.BuildRegisteredOrchestratorHost(
-            ServiceHelper.CloudConfiguration(store.Path, strictMode: false),
-            new Mock<IXpingUploader>(),
-            new Mock<IEnvironmentDetector>(),
+            new XpingConfiguration(),
+            new RecordingStoreOpener(),
             appConfiguration: new Dictionary<string, string?> { ["Xping:StrictMode"] = "true" },
             configureServices: services => services.Configure<XpingConfiguration>(
                 _ => throw new InvalidOperationException("options broke")));

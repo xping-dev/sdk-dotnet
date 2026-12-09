@@ -12,8 +12,8 @@ using global::NUnit.Framework.Interfaces;
 using global::NUnit.Framework.Internal;
 using Xunit;
 using Assert = Xunit.Assert;
-using FailureSite = Xping.Sdk.Core.Models.Executions.FailureSite;
-using TestOutcome = Xping.Sdk.Core.Models.Executions.TestOutcome;
+using FailureSite = Xping.Session.Models.Executions.FailureSite;
+using TestOutcome = Xping.Session.Models.Executions.TestOutcome;
 
 /// <summary>
 /// Covers where a failing NUnit execution is said to have failed.
@@ -163,20 +163,20 @@ public sealed class XpingTrackAttributeFailureSiteTests
     /// says where the clock ran out rather than what is broken.
     /// </summary>
     [Fact]
-    public void ResolveFailureSite_ATimeout_IsUnknownRatherThanTheFrameItWasInterruptedOn()
+    public void ResolveFailureSite_ATimeout_HasNoSiteRatherThanTheFrameItWasInterruptedOn()
     {
         var (site, member) = Resolve(TestOutcome.Timeout, "Test exceeded CancelAfter value of 500ms", Frame("Setup"));
 
-        Assert.Equal(FailureSite.Unknown, site);
+        Assert.Null(site);
         Assert.Null(member);
     }
 
     [Fact]
-    public void ResolveFailureSite_NoStackTrace_IsUnknownRatherThanTestBody()
+    public void ResolveFailureSite_NoStackTrace_HasNoSiteRatherThanTestBody()
     {
         var (site, member) = Resolve(TestOutcome.Failed, "something failed", stackTrace: null);
 
-        Assert.Equal(FailureSite.Unknown, site);
+        Assert.Null(site);
         Assert.Null(member);
     }
 
@@ -186,22 +186,22 @@ public sealed class XpingTrackAttributeFailureSiteTests
     /// made on no evidence.
     /// </summary>
     [Fact]
-    public void ResolveFailureSite_NoRecognisedFrame_IsUnknown()
+    public void ResolveFailureSite_NoRecognisedFrame_HasNoSite()
     {
         var (site, member) = Resolve(
             TestOutcome.Failed, "boom", "   at Some.Other.Helper.Explode() in /src/Helper.cs:line 3");
 
-        Assert.Equal(FailureSite.Unknown, site);
+        Assert.Null(site);
         Assert.Null(member);
     }
 
     [Fact]
-    public void ResolveFailureSite_NoTest_IsUnknown()
+    public void ResolveFailureSite_NoTest_HasNoSite()
     {
         var (site, member) = XpingTrackAttribute.ResolveFailureSite(
             TestOutcome.Failed, test: null, "boom", Frame("Setup"));
 
-        Assert.Equal(FailureSite.Unknown, site);
+        Assert.Null(site);
         Assert.Null(member);
     }
 

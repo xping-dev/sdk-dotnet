@@ -8,11 +8,11 @@ using Microsoft.Extensions.Hosting;
 using Moq;
 using Xping.Sdk.Core.Configuration;
 using Xping.Sdk.Core.Exceptions;
-using Xping.Sdk.Core.Models.Builders;
-using Xping.Sdk.Core.Models.Executions;
-using Xping.Sdk.Core.Services.Environment;
-using Xping.Sdk.Core.Services.Upload;
+using Xping.Sdk.Core.Services.Sessions;
+using Xping.Sdk.Core.Services.Variables;
 using Xping.Sdk.Core.Tests.Helpers;
+using Xping.Session.Models.Builders;
+using Xping.Session.Models.Executions;
 
 namespace Xping.Sdk.Core.Tests.Orchestration;
 
@@ -24,10 +24,7 @@ public sealed class XpingContextSingletonTests
 
         public int FinalizeCount { get; private set; }
 
-        protected override string TestFramework => "Harness";
-
-        public void Record() =>
-            RecordTestExecution(new TestExecutionBuilder().WithTestName("Test").WithOutcome(TestOutcome.Passed).Build());
+        public void Record() => RecordTestExecution(Execution());
 
         protected override Task OnSessionFinalizingAsync(CancellationToken cancellationToken)
         {
@@ -53,10 +50,7 @@ public sealed class XpingContextSingletonTests
         }
 
         _created.Add(configuration);
-        var uploader = new Mock<IXpingUploader>();
-        var detector = new Mock<IEnvironmentDetector>();
-        ServiceHelper.SetupDefaultMocks(uploader, detector);
-        IHost host = ServiceHelper.BuildOrchestratorHost(uploader, detector);
+        IHost host = ServiceHelper.BuildOrchestratorHost(new RecordingStoreOpener());
         _hosts.Add(host);
         return new Harness(host);
     }, _environment.Object);
@@ -162,7 +156,7 @@ public sealed class XpingContextSingletonTests
         var singleton = CreateSingleton();
 
         Assert.Throws<InvalidOperationException>(() => singleton.RecordTest(
-            new TestExecutionBuilder().WithTestName("Test").WithOutcome(TestOutcome.Passed).Build()));
+            Execution()));
     }
 
     [Fact]
@@ -197,7 +191,7 @@ public sealed class XpingContextSingletonTests
     {
         var singleton = CreateSingleton();
         singleton.Initialize(null);
-        singleton.RecordTest(new TestExecutionBuilder().WithTestName("Test").WithOutcome(TestOutcome.Passed).Build());
+        singleton.RecordTest(Execution());
 
         await singleton.FinalizeAsync();
 
@@ -212,9 +206,8 @@ public sealed class XpingContextSingletonTests
         var singleton = CreateSingleton();
         singleton.Initialize(null);
 
-        var runFailure = await singleton.EndSessionAsync();
+        await singleton.EndSessionAsync();
 
-        Assert.Null(runFailure);
         Assert.False(singleton.IsInitialized);
         Assert.Empty(_created);
     }
@@ -227,9 +220,8 @@ public sealed class XpingContextSingletonTests
         Harness context = singleton.Instance;
         context.Record();
 
-        var runFailure = await singleton.EndSessionAsync();
+        await singleton.EndSessionAsync();
 
-        Assert.Null(runFailure);
         Assert.Equal(1, context.FinalizeCount);
         Assert.False(singleton.IsInitialized);
     }
@@ -260,7 +252,7 @@ public sealed class XpingContextSingletonTests
         await singleton.ShutdownAsync();
 
         Assert.False(singleton.IsInitialized);
-        Assert.Throws<ObjectDisposedException>(() => Assert.Single(_hosts).Services.GetService<IXpingUploader>());
+        Assert.Throws<ObjectDisposedException>(() => Assert.Single(_hosts).Services.GetService<ISessionStoreOpener>());
 
         singleton.Initialize(null);
         Assert.NotSame(first, singleton.Instance);
@@ -314,7 +306,7 @@ public sealed class XpingContextSingletonTests
         Assert.Throws<InvalidOperationException>(() => singleton.Instance);
         Assert.Null(singleton.Built);
 
-        Assert.Null(await singleton.EndSessionAsync());
+        await singleton.EndSessionAsync();
         Assert.NotNull(singleton.Start(context => context, reports.Add, retryNextRun: false));
         await singleton.ShutdownAsync();
     }
@@ -427,4 +419,10 @@ public sealed class XpingContextSingletonTests
 
         Assert.Same(expected, ex);
     }
+
+    private static TestExecution Execution() =>
+        new TestExecutionBuilder()
+            .WithIdentity(new TestIdentityBuilder().WithFullyQualifiedName("Tests.Calc.Adds").Build())
+            .WithOutcome(TestOutcome.Passed)
+            .Build();
 }

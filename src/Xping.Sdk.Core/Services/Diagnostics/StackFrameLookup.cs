@@ -21,8 +21,8 @@ namespace Xping.Sdk.Core.Services.Diagnostics;
 /// place rather than in three.
 /// </para>
 /// <para>
-/// Distinct from <see cref="StackFrameExtractor"/>, which selects frames for a failure signature. That one discards framework frames to find something worth
-/// grouping on; this one looks for one specific member and keeps the trace's order intact.
+/// The SDK's own copy, not Xping.Session's: it is how the SDK observes a failure, not a stored rule
+/// (Spec 061 §3). The failure signature is computed by Xping.Session from the trace itself.
 /// </para>
 /// </remarks>
 internal static class StackFrameLookup
