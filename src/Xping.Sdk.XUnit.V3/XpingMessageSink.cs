@@ -306,9 +306,6 @@ internal sealed class XpingMessageSink : IMessageSink
     /// <summary>The exception xUnit v3 wraps a failing fixture constructor in.</summary>
     private const string TestPipelineExceptionType = "Xunit.Sdk.TestPipelineException";
 
-    /// <summary>The part of that exception's message naming the fixture, common to every scope.</summary>
-    private const string FixtureMarker = "fixture type '";
-
     /// <summary>
     /// The framework frame xUnit disposes a test class through. Written by the runner rather than by
     /// the test, so unlike a message it cannot be produced by the code under test.
@@ -357,12 +354,9 @@ internal sealed class XpingMessageSink : IMessageSink
         if (outcome == TestOutcome.Timeout)
             return (null, null);
 
-        if (string.Equals(exceptionType, TestPipelineExceptionType, StringComparison.Ordinal))
-        {
-            (string Type, string Step)? fixture = ReadFixtureFailure(errorMessage);
-            if (fixture is (string type, string step))
-                return FixtureFailureSite(type, step);
-        }
+        if (string.Equals(exceptionType, TestPipelineExceptionType, StringComparison.Ordinal) &&
+            XUnitFixtureFailure.Read(errorMessage) is { } fixture)
+            return fixture;
 
         var frames = new List<string>(StackFrameLookup.Frames(stackTrace));
         if (frames.Count == 0)
@@ -427,53 +421,6 @@ internal sealed class XpingMessageSink : IMessageSink
                 (declaringType.StartsWith(testClassName, StringComparison.Ordinal) &&
                  declaringType.Length > testClassName.Length &&
                  declaringType[testClassName.Length] == '.'));
-    }
-
-    /// <summary>
-    /// Reads the fixture's type name, and what follows it, out of the message xUnit wraps a failing
-    /// fixture in: <c>Class fixture type 'Shop.Db' threw in InitializeAsync</c>.
-    /// </summary>
-    private static (string Type, string Step)? ReadFixtureFailure(string? errorMessage)
-    {
-        if (errorMessage == null)
-            return null;
-
-        int marker = errorMessage.IndexOf(FixtureMarker, StringComparison.Ordinal);
-        if (marker < 0)
-            return null;
-
-        int start = marker + FixtureMarker.Length;
-        int end = errorMessage.IndexOf('\'', start);
-        if (end <= start)
-            return null;
-
-        int lineEnd = errorMessage.IndexOf('\n', end);
-        string step = lineEnd < 0 ? errorMessage.Substring(end + 1) : errorMessage.Substring(end + 1, lineEnd - end - 1);
-
-        return (errorMessage.Substring(start, end - start), step.Trim());
-    }
-
-    /// <summary>
-    /// Names the fixture member xUnit's message says failed.
-    /// </summary>
-    /// <remarks>
-    /// xUnit v3 4.0.2 writes "threw in its constructor", "threw in InitializeAsync", "threw in Dispose",
-    /// "threw in DisposeAsync", "had one or more unresolved constructor arguments" and "may only define a
-    /// single public constructor". The last two are about the constructor too, and so is any wording a
-    /// later version adds: the constructor is where a fixture most often fails.
-    /// </remarks>
-    private static (FailureSite? Site, string? Member) FixtureFailureSite(string type, string step)
-    {
-        foreach (string member in new[] { "InitializeAsync", "DisposeAsync", "Dispose" })
-        {
-            if (!string.Equals(step, "threw in " + member, StringComparison.Ordinal))
-                continue;
-
-            FailureSite site = member == "InitializeAsync" ? FailureSite.FixtureSetup : FailureSite.FixtureTeardown;
-            return (site, StackFrameLookup.Shorten(type + "." + member));
-        }
-
-        return (FailureSite.FixtureSetup, StackFrameLookup.Shorten(type + ConstructorSuffix));
     }
 
     internal static TimeSpan CalculateDuration(decimal executionTime) =>

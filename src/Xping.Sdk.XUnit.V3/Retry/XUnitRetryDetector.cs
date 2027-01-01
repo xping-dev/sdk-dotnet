@@ -47,16 +47,17 @@ internal sealed class XUnitRetryDetector : IXUnitRetryDetector
             return null;
 
         RetryMetadataBuilder builder = new();
+        RetryAttributeReader reader = new(retryAttribute);
 
         // Recorded exactly as the attribute declares it: libraries disagree on whether it counts total
         // attempts (xRetry's MaxRetries) or retries after the first, and guessing would corrupt it.
-        if (TryReadMember(retryAttribute, out object? maxRetries, "MaxRetries", "Count") && maxRetries is int max)
+        if (reader.TryReadInt(out int max, "MaxRetries", "Count"))
             builder.WithMaxRetries(max);
 
-        if (TryReadMember(retryAttribute, out object? delay, "DelayBetweenRetriesMs", "DelayMilliseconds", "Delay") && delay is int delayMs)
+        if (reader.TryReadInt(out int delayMs, "DelayBetweenRetriesMs", "DelayMilliseconds", "Delay"))
             builder.WithDelayBetweenRetries(TimeSpan.FromMilliseconds(delayMs));
 
-        if (TryReadMember(retryAttribute, out object? reasonValue, "Reason", "RetryReason") &&
+        if (reader.TryReadMember(out object? reasonValue, "Reason", "RetryReason") &&
             reasonValue is string reason &&
             !string.IsNullOrWhiteSpace(reason))
         {
@@ -88,44 +89,5 @@ internal sealed class XUnitRetryDetector : IXUnitRetryDetector
         }
 
         return null;
-    }
-
-    /// <summary>
-    /// Reads the first of the named members that exists on the attribute, checking properties and fields.
-    /// </summary>
-    /// <remarks>
-    /// Fields as well as properties: xRetry declares <c>MaxRetries</c> and <c>DelayBetweenRetriesMs</c>
-    /// as public readonly fields, which a property-only lookup misses.
-    /// </remarks>
-    private static bool TryReadMember(Attribute attribute, out object? value, params string[] memberNames)
-    {
-        Type type = attribute.GetType();
-
-        foreach (string memberName in memberNames)
-        {
-            try
-            {
-                PropertyInfo? property = type.GetProperty(memberName);
-                if (property is { CanRead: true })
-                {
-                    value = property.GetValue(attribute);
-                    return true;
-                }
-
-                FieldInfo? field = type.GetField(memberName);
-                if (field != null)
-                {
-                    value = field.GetValue(attribute);
-                    return true;
-                }
-            }
-            catch
-            {
-                // Try the next candidate name.
-            }
-        }
-
-        value = null;
-        return false;
     }
 }

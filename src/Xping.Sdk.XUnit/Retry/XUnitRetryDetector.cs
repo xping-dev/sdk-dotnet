@@ -115,23 +115,24 @@ internal sealed class XUnitRetryDetector : IXUnitRetryDetector
     {
         RetryMetadataBuilder builder = new();
         Type attrType = retryAttribute.GetType();
+        RetryAttributeReader reader = new(retryAttribute);
 
         // Extract the configured retry count. The value is recorded exactly as the attribute declares
         // it: libraries disagree on whether it counts total attempts (xRetry's MaxRetries) or retries
         // excluding the first, and guessing which one applies would corrupt the record either way.
-        if (TryReadInt(retryAttribute, out int maxRetries, "MaxRetries", "Count"))
+        if (reader.TryReadInt(out int maxRetries, "MaxRetries", "Count"))
         {
             builder.WithMaxRetries(maxRetries);
         }
 
         // Extract the configured delay between attempts if available
-        if (TryReadInt(retryAttribute, out int delayMs, "DelayMilliseconds", "DelayBetweenRetriesMs", "Delay"))
+        if (reader.TryReadInt(out int delayMs, "DelayMilliseconds", "DelayBetweenRetriesMs", "Delay"))
         {
             builder.WithDelayBetweenRetries(TimeSpan.FromMilliseconds(delayMs));
         }
 
         // Extract Reason if available
-        if (TryReadMember(retryAttribute, out object? reasonValue, "Reason", "RetryReason") &&
+        if (reader.TryReadMember(out object? reasonValue, "Reason", "RetryReason") &&
             reasonValue is string reason &&
             !string.IsNullOrWhiteSpace(reason))
         {
@@ -146,7 +147,7 @@ internal sealed class XUnitRetryDetector : IXUnitRetryDetector
             .WithRetryAttributeName(attrType.Name.Replace("Attribute", ""))
             .WithAttemptNumber(attemptNumber)
             .WithPassedOnRetry(attemptNumber > 1 && test.TestCase != null && testOutcome == TestOutcome.Passed)
-            .AddMetadata(ExtractAdditionalMetadata(retryAttribute)) // Store additional metadata from other properties
+            .AddMetadata(ExtractAdditionalMetadata(reader)) // Store additional metadata from other properties
             .Build();
 
         return metadata;
@@ -227,7 +228,7 @@ internal sealed class XUnitRetryDetector : IXUnitRetryDetector
         return 1;
     }
 
-    private static Dictionary<string, string> ExtractAdditionalMetadata(Attribute retryAttribute)
+    private static Dictionary<string, string> ExtractAdditionalMetadata(RetryAttributeReader reader)
     {
         Dictionary<string, string> additionalMetadata = [];
 
@@ -244,67 +245,12 @@ internal sealed class XUnitRetryDetector : IXUnitRetryDetector
 
         foreach (string memberName in membersToCheck)
         {
-            if (TryReadMember(retryAttribute, out object? value, memberName) && value != null)
+            if (reader.TryReadMember(out object? value, memberName) && value != null)
             {
                 additionalMetadata[memberName] = value.ToString() ?? string.Empty;
             }
         }
 
         return additionalMetadata;
-    }
-
-    /// <summary>
-    /// Reads the first of the named members that exists on the attribute and holds an <see cref="int"/>.
-    /// </summary>
-    private static bool TryReadInt(Attribute retryAttribute, out int value, params string[] memberNames)
-    {
-        if (TryReadMember(retryAttribute, out object? raw, memberNames) && raw is int intValue)
-        {
-            value = intValue;
-            return true;
-        }
-
-        value = 0;
-        return false;
-    }
-
-    /// <summary>
-    /// Reads the first of the named members that exists on the attribute, checking properties and fields.
-    /// </summary>
-    /// <remarks>
-    /// Fields are checked as well as properties because retry attributes commonly declare their
-    /// configuration as public readonly fields — xRetry's <c>RetryFactAttribute.MaxRetries</c> and
-    /// <c>DelayBetweenRetriesMs</c> among them — which a property-only lookup silently misses.
-    /// </remarks>
-    private static bool TryReadMember(Attribute retryAttribute, out object? value, params string[] memberNames)
-    {
-        Type attrType = retryAttribute.GetType();
-
-        foreach (string memberName in memberNames)
-        {
-            try
-            {
-                PropertyInfo? property = attrType.GetProperty(memberName);
-                if (property != null && property.CanRead)
-                {
-                    value = property.GetValue(retryAttribute);
-                    return true;
-                }
-
-                FieldInfo? field = attrType.GetField(memberName);
-                if (field != null)
-                {
-                    value = field.GetValue(retryAttribute);
-                    return true;
-                }
-            }
-            catch
-            {
-                // Ignore member access errors and continue with the next candidate name
-            }
-        }
-
-        value = null;
-        return false;
     }
 }

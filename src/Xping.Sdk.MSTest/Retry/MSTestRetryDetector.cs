@@ -124,19 +124,20 @@ public sealed class MSTestRetryDetector : IMSTestRetryDetector
         string? testFingerprint)
     {
         Type attrType = retryAttribute.GetType();
+        RetryAttributeReader reader = new(retryAttribute, BindingFlags.Public | BindingFlags.Instance);
 
         // Extract the configured retry count. The value is recorded exactly as the attribute declares
         // it: implementations disagree on whether it counts total attempts or retries excluding the
         // first, and guessing which one applies would corrupt the record either way.
-        TryReadInt(retryAttribute, out int maxRetries, "MaxRetries", "Count", "RetryCount");
+        reader.TryReadInt(out int maxRetries, "MaxRetries", "Count", "RetryCount");
 
         // Extract the configured delay between attempts if available
-        TimeSpan delay = TryReadInt(retryAttribute, out int delayMs, "DelayMilliseconds", "DelayBetweenRetriesMs", "Delay")
+        TimeSpan delay = reader.TryReadInt(out int delayMs, "DelayMilliseconds", "DelayBetweenRetriesMs", "Delay")
             ? TimeSpan.FromMilliseconds(delayMs)
             : TimeSpan.Zero;
 
         // Extract Reason if available
-        string? reason = TryReadMember(retryAttribute, out object? reasonValue, "Reason", "RetryReason") &&
+        string? reason = reader.TryReadMember(out object? reasonValue, "Reason", "RetryReason") &&
                          reasonValue is string r &&
                          !string.IsNullOrWhiteSpace(r)
             ? r
@@ -151,7 +152,7 @@ public sealed class MSTestRetryDetector : IMSTestRetryDetector
             .WithDelayBetweenRetries(delay)
             .WithRetryReason(reason ?? string.Empty)
             .WithPassedOnRetry(attemptNumber > 1 && testOutcome == TestOutcome.Passed)
-            .AddMetadata(ExtractAdditionalMetadata(retryAttribute))
+            .AddMetadata(ExtractAdditionalMetadata(reader))
             .Build();
 
         return metadata;
@@ -254,7 +255,7 @@ public sealed class MSTestRetryDetector : IMSTestRetryDetector
         return 1;
     }
 
-    private static Dictionary<string, string> ExtractAdditionalMetadata(Attribute retryAttribute)
+    private static Dictionary<string, string> ExtractAdditionalMetadata(RetryAttributeReader reader)
     {
         Dictionary<string, string> additionalMetadata = [];
 
@@ -262,65 +263,11 @@ public sealed class MSTestRetryDetector : IMSTestRetryDetector
 
         foreach (string memberName in membersToCheck)
         {
-            if (TryReadMember(retryAttribute, out object? value, memberName) && value != null)
+            if (reader.TryReadMember(out object? value, memberName) && value != null)
                 additionalMetadata[memberName] = value.ToString() ?? string.Empty;
         }
 
         return additionalMetadata;
-    }
-
-    /// <summary>
-    /// Reads the first of the named members that exists on the attribute and holds an <see cref="int"/>.
-    /// </summary>
-    private static bool TryReadInt(Attribute retryAttribute, out int value, params string[] memberNames)
-    {
-        if (TryReadMember(retryAttribute, out object? raw, memberNames) && raw is int intValue)
-        {
-            value = intValue;
-            return true;
-        }
-
-        value = 0;
-        return false;
-    }
-
-    /// <summary>
-    /// Reads the first of the named members that exists on the attribute, checking properties and fields.
-    /// </summary>
-    /// <remarks>
-    /// Fields are checked as well as properties because retry attributes commonly declare their
-    /// configuration as public readonly fields, which a property-only lookup silently misses.
-    /// </remarks>
-    private static bool TryReadMember(Attribute retryAttribute, out object? value, params string[] memberNames)
-    {
-        Type attrType = retryAttribute.GetType();
-
-        foreach (string memberName in memberNames)
-        {
-            try
-            {
-                PropertyInfo? property = attrType.GetProperty(memberName, BindingFlags.Public | BindingFlags.Instance);
-                if (property != null && property.CanRead)
-                {
-                    value = property.GetValue(retryAttribute);
-                    return true;
-                }
-
-                FieldInfo? field = attrType.GetField(memberName, BindingFlags.Public | BindingFlags.Instance);
-                if (field != null)
-                {
-                    value = field.GetValue(retryAttribute);
-                    return true;
-                }
-            }
-            catch
-            {
-                // Ignore member access errors and continue with the next candidate name
-            }
-        }
-
-        value = null;
-        return false;
     }
 
     /// <summary>

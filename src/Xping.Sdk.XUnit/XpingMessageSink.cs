@@ -270,9 +270,6 @@ public sealed class XpingMessageSink : IMessageSink
     /// <summary>The exception xUnit wraps a failing class fixture constructor in.</summary>
     private const string TestClassExceptionType = "Xunit.Sdk.TestClassException";
 
-    /// <summary>The part of that exception's message naming the fixture, common to both scopes.</summary>
-    private const string FixtureConstructorMarker = "fixture type '";
-
     /// <summary>
     /// The framework frame xUnit disposes a test class through. Written by the runner rather than by
     /// the test, so unlike a message it cannot be produced by the code under test.
@@ -323,12 +320,9 @@ public sealed class XpingMessageSink : IMessageSink
         if (outcome == TestOutcome.Timeout)
             return (null, null);
 
-        if (string.Equals(exceptionType, TestClassExceptionType, StringComparison.Ordinal))
-        {
-            string? fixtureType = ReadFixtureType(errorMessage);
-            if (fixtureType != null)
-                return (FailureSite.FixtureSetup, StackFrameLookup.Shorten(fixtureType + ConstructorSuffix));
-        }
+        if (string.Equals(exceptionType, TestClassExceptionType, StringComparison.Ordinal) &&
+            XUnitFixtureFailure.Read(errorMessage) is { } fixture)
+            return fixture;
 
         var frames = new List<string>(StackFrameLookup.Frames(stackTrace));
         if (frames.Count == 0)
@@ -375,24 +369,6 @@ public sealed class XpingMessageSink : IMessageSink
         }
 
         return (null, null);
-    }
-
-    /// <summary>
-    /// Reads the fixture's type name out of the message xUnit wraps a failing fixture constructor in.
-    /// </summary>
-    private static string? ReadFixtureType(string? errorMessage)
-    {
-        if (errorMessage == null)
-            return null;
-
-        int marker = errorMessage.IndexOf(FixtureConstructorMarker, StringComparison.Ordinal);
-        if (marker < 0)
-            return null;
-
-        int start = marker + FixtureConstructorMarker.Length;
-        int end = errorMessage.IndexOf('\'', start);
-
-        return end > start ? errorMessage.Substring(start, end - start) : null;
     }
 
     /// <summary>The exception xUnit throws when a test overruns its declared timeout.</summary>
